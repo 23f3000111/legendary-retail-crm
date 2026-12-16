@@ -52,7 +52,9 @@ console.log('')
 await client.query('begin')
 try {
 
-  check('the 40 logins are there', (await one('select count(*)::int n from people')).n === 40)
+  // The 40 on the client's list, and any added on the Logins screen since.
+  const { n: logins } = await one('select count(*)::int n from people')
+  check('the 40 logins are there', logins >= 40, `${logins} logins`)
 
   // Nothing without a session.
   check('no session, no data', (await one('select load_state(null) r')).r.ok === false)
@@ -303,6 +305,99 @@ try {
     claimed.r.ok === true && signed?.entered_by === financeName,
     signed?.entered_by ?? claimed.r.error,
   )
+
+  // Dealer & Consignment Sales (16 December): Apple Yap keys in the partners'
+  // months and "should not see other data". Nobody may have that login yet, so
+  // one is made here, inside the transaction, and goes when it is rolled back.
+  await client.query(
+    `insert into people(id, username, role, active, doc, password_hash, password_cipher)
+     values ('verify-partners', 'verify-partners', 'partners', true,
+             '{"id":"verify-partners","username":"verify-partners","name":"Verify Partners","role":"partners"}'::jsonb,
+             'x', 'x'::bytea)`,
+  )
+  const partnersDesk = await session('verify-partners')
+  const keyedByDesk = await put(partnersDesk, partnerDoc('dlr-zapin'))
+  check('Dealer & Consignment Sales can key in a dealer’s month', keyedByDesk.r.ok === true, keyedByDesk.r.error)
+  const deskLoad = (await one('select load_state($1) r', [partnersDesk])).r
+  const deskKinds = [...new Set((deskLoad.docs ?? []).map((d) => d.kind))]
+  // Figures taken back are sent too, so every device learns they went.
+  const { n: partnerIds } = await one(
+    `select count(*)::int n from docs d join locations l on l.id = d.location_id
+      where d.kind in ('partner_sales', 'closing') and l.channel in ('dealer', 'consignment')`,
+  )
+  check(
+    'and is sent the partners’ figures and nothing else',
+    deskLoad.ok === true && deskLoad.docs.length === partnerIds && deskKinds.every((k) => k === 'partner_sales' || k === 'closing'),
+    `${deskLoad.docs?.length} sent, ${partnerIds} partner documents, kinds: ${deskKinds.join(', ')}`,
+  )
+  const deskSale = await put(partnersDesk, [
+    { kind: 'sale_line', id: 'sl-verify-desk', location_id: 'pavilion-5', doc: { skuId: 'x', qty: 1 } },
+  ])
+  check('but rings up no sale', deskSale.r.ok === false, deskSale.r.error)
+  const deskOrder = await put(partnersDesk, [
+    { kind: 'po', id: 'PO-VERIFY-DESK', location_id: 'pavilion-5', doc: { status: 'submitted' } },
+  ])
+  check('and raises no order', deskOrder.r.ok === false, deskOrder.r.error)
+  const resets = await one(
+    `select _can_reset('ops', 'kelly', 'partners', 'verify-partners', false) kelly,
+            _can_reset('partners', 'verify-partners', 'partners', 'verify-partners', false) own,
+            _can_reset('partners', 'verify-partners', 'finance', 'siew-fang', false) other`,
+  )
+  check(
+    'Kelly sets its password, it changes its own, and nobody else’s',
+    resets.kelly === true && resets.own === true && resets.other === false,
+    JSON.stringify(resets),
+  )
+
+  // The warehouse's own stock (16 December): its team, Kelly and Davy record
+  // it, nothing recorded is rewritten or deleted, and no counter is sent it.
+  const stockLine = (id, over = {}) => [
+    {
+      kind: 'warehouse_move',
+      id,
+      day: '2026-12-16',
+      doc: {
+        id,
+        entryId: 'we-verify',
+        skuId: 'orchid-retail',
+        reason: 'ecommerce',
+        qty: -2,
+        by: 'Lim Davy',
+        at: '2020-01-01T00:00:00.000Z',
+        ...over,
+      },
+    },
+  ]
+  const sold = await put(warehouse, stockLine('wm-verify'))
+  check('the warehouse records an e-commerce sale', sold.r.ok === true, sold.r.error)
+  const stamp = await one(`select doc->>'by' as who, doc->>'at' as at from docs where kind = 'warehouse_move' and id = 'wm-verify'`)
+  const { name: warehouseName } = await one(`select doc->>'name' as name from people where username = 'xianan'`)
+  check('signed and timed by the server', stamp?.who === warehouseName && stamp?.at > '2026', JSON.stringify(stamp))
+  const rewrite = await put(warehouse, stockLine('wm-verify', { qty: -1 }))
+  check('and never rewritten', rewrite.r.ok === false, rewrite.r.error)
+  const removed = await one(`select remove_docs($1, 'warehouse_move', array['wm-verify']) r`, [warehouse])
+  check('nor deleted', removed.r.ok === false, removed.r.error)
+  const wrongWay = await put(warehouse, stockLine('wm-verify-2', { qty: 2 }))
+  check('a sale that adds stock is refused', wrongWay.r.ok === false, wrongWay.r.error)
+  const noDealer = await put(warehouse, stockLine('wm-verify-3', { reason: 'dealer' }))
+  check('and a delivery to no dealer', noDealer.r.ok === false, noDealer.r.error)
+  const toDealer = await put(warehouse, stockLine('wm-verify-4', { reason: 'dealer', partnerId: 'dlr-zapin' }))
+  check('but one to a dealer goes through', toDealer.r.ok === true, toDealer.r.error)
+  const counted = await put(kelly, stockLine('wm-verify-5', { reason: 'count', qty: 120 }))
+  check('Kelly can count it', counted.r.ok === true, counted.r.error)
+  const atStore = await put(warehouse, [{ ...stockLine('wm-verify-6')[0], location_id: 'pavilion-5' }])
+  check('it is never a store’s', atStore.r.ok === false, atStore.r.error)
+  const stockByFinance = await put(finance, stockLine('wm-verify-7'))
+  const stockByPromoter = await put(promoter, stockLine('wm-verify-8'))
+  const stockByDesk = await put(partnersDesk, stockLine('wm-verify-9'))
+  check(
+    'and Finance, a promoter and Dealer & Consignment Sales cannot record it',
+    stockByFinance.r.ok === false && stockByPromoter.r.ok === false && stockByDesk.r.ok === false,
+    [stockByFinance.r.error, stockByPromoter.r.error, stockByDesk.r.error].join(' / '),
+  )
+  const sentTo = async (token) => (await one('select load_state($1) r', [token])).r.docs.some((d) => d.kind === 'warehouse_move')
+  check('Kelly and the warehouse are sent it', (await sentTo(kelly)) && (await sentTo(warehouse)))
+  check('a counter and Dealer & Consignment Sales are not', !(await sentTo(promoter)) && !(await sentTo(partnersDesk)))
 
   // Products, kept by Davy, Kelly and Chloe (client, 20 October).
   const productDoc = (over = {}) => [

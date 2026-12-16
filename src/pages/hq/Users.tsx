@@ -33,7 +33,7 @@ import { locationById, cities, storesInCity, type City } from '../../data/locati
 import { downloadCsv } from '../../lib/exportCsv'
 import { num } from '../../lib/format'
 
-const ROLES: Role[] = ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter', 'it']
+const ROLES: Role[] = ['director', 'md', 'ops', 'pa', 'finance', 'partners', 'warehouse', 'promoter', 'it']
 const ACCENTS: Person['accent'][] = ['violet', 'blue', 'cyan', 'teal']
 
 /**

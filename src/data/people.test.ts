@@ -19,6 +19,8 @@ import {
   picksStore,
   storeForSession,
   startingPassword,
+  HOME_FOR_ROLE,
+  ROLE_LABEL,
   type Person,
   type Role,
 } from './people'
@@ -82,6 +84,42 @@ describe('the company hierarchy', () => {
   it('lets only Davy, Kelly, Chloe and Imran create staff', () => {
     const creators = seedPeople.filter((p) => can(p.role).manageUsers).map((p) => p.id).sort()
     expect(creators).toEqual(['chloe', 'davy', 'imran', 'kelly'])
+  })
+})
+
+// 16 December: "create another staff called Appleyap that only have sales data
+// of consignments and dealer", who "does Kelly job and put in the sales data
+// manually" — and "should not see other data".
+describe('a Dealer & Consignment Sales login (16 December)', () => {
+  const apple: Person = {
+    ...siewFang,
+    id: 'appleyap',
+    username: 'appleyap',
+    name: 'Apple Yap',
+    role: 'partners',
+    home: '/partners',
+  }
+
+  it('keys in, and approves, keeps and manages nothing', () => {
+    const c = can('partners')
+    expect(c.canEdit).toBe(true)
+    expect(c.viewAll).toBe(false)
+    const more = [c.approvePurchaseOrders, c.approveCorrections, c.writeOffStock, c.manageCatalogue, c.setTargets, c.manageUsers, c.viewAudit]
+    expect(more.every((x) => !x)).toBe(true)
+    expect(HOME_FOR_ROLE.partners).toBe('/partners')
+    expect(ROLE_LABEL.partners).toBe('Dealer & Consignment Sales')
+  })
+
+  it('changes its own password, and Davy, Kelly, Chloe and Imran set it', () => {
+    expect(canChangeOwnPassword(apple)).toBe(true)
+    for (const actor of [davy, kelly, chloe, imran]) expect(canResetPasswordOf(actor, apple), actor.id).toBe(true)
+    for (const actor of [siewFang, an, promoter, vins]) expect(canResetPasswordOf(actor, apple), actor.id).toBe(false)
+    for (const target of [siewFang, an, promoter, kelly]) expect(canResetPasswordOf(apple, target), target.id).toBe(false)
+  })
+
+  it('signs in on the password alone, at no counter', () => {
+    expect(needsTwoStep(apple)).toBe(false)
+    expect(picksStore(apple)).toBe(false)
   })
 })
 

@@ -335,26 +335,30 @@ export function AppShell() {
               View only
             </Badge>
           )}
-          <span className="ml-auto hidden items-center gap-4 md:flex">
-            <span className="text-[11.5px] text-ink-3">
-              {location ? 'This store · 30 days' : '30-day revenue'}{' '}
-              <span className="readout font-semibold text-ink">{rm(kpis.current.revenue)}</span>
-            </span>
-            {!location && (
-              <>
-                <span className="text-[11.5px] text-ink-3">
-                  Stores{' '}
-                  <span className="readout font-semibold text-ink">{tradingLocations.length}</span>
-                </span>
-                {notFiled.length > 0 && (
+          {/* The group's figures are head office's. Dealer & Consignment Sales is
+              sent none of the stores' (16 December), so it is shown none. */}
+          {user.role !== 'partners' && (
+            <span className="ml-auto hidden items-center gap-4 md:flex">
+              <span className="text-[11.5px] text-ink-3">
+                {location ? 'This store · 30 days' : '30-day revenue'}{' '}
+                <span className="readout font-semibold text-ink">{rm(kpis.current.revenue)}</span>
+              </span>
+              {!location && (
+                <>
                   <span className="text-[11.5px] text-ink-3">
-                    Unfiled yesterday{' '}
-                    <span className="readout font-semibold text-critical">{notFiled.length}</span>
+                    Stores{' '}
+                    <span className="readout font-semibold text-ink">{tradingLocations.length}</span>
                   </span>
-                )}
-              </>
-            )}
-          </span>
+                  {notFiled.length > 0 && (
+                    <span className="text-[11.5px] text-ink-3">
+                      Unfiled yesterday{' '}
+                      <span className="readout font-semibold text-critical">{notFiled.length}</span>
+                    </span>
+                  )}
+                </>
+              )}
+            </span>
+          )}
         </div>
       </header>
 

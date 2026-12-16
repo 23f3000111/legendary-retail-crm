@@ -36,6 +36,8 @@ export type DocKind =
   | 'product'
   /** The order the range is listed in, as Davy, Kelly or Chloe arranged it (16 November). */
   | 'product_order'
+  /** A product's line in what the warehouse counted or recorded going in or out (16 December). */
+  | 'warehouse_move'
 
 export interface Doc {
   kind: DocKind

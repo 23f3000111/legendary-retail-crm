@@ -45,6 +45,12 @@ export type Role =
   | 'warehouse'
   | 'promoter'
   | 'it'
+  /**
+   * Dealer & Consignment Sales (16 December): keys in each dealer's and
+   * consignment partner's month, as Kelly did, and sees nothing else — "only
+   * have sales data of consignments and dealer". Apple Yap is the first.
+   */
+  | 'partners'
 
 export interface Capability {
   /** Sees every store, or only their own. */
@@ -121,6 +127,12 @@ const capabilities: Record<Role, Capability> = {
     approvePurchaseOrders: false, approveCorrections: false, writeOffStock: false,
     manageCatalogue: false, setTargets: false, manageUsers: true, viewAudit: true,
   },
+  // The dealers' and consignment partners' months, and nothing else.
+  partners: {
+    viewAll: false, canEdit: true, stockOnly: false,
+    approvePurchaseOrders: false, approveCorrections: false, writeOffStock: false,
+    manageCatalogue: false, setTargets: false, manageUsers: false, viewAudit: false,
+  },
 }
 
 export const ROLE_LABEL: Record<Role, string> = {
@@ -132,6 +144,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   warehouse: 'Warehouse Team',
   promoter: 'Store Promoter',
   it: 'IT',
+  partners: 'Dealer & Consignment Sales',
 }
 
 /** One line describing the access level, straight from the chart. */
@@ -144,6 +157,7 @@ export const ROLE_ACCESS: Record<Role, string> = {
   warehouse: 'Can access stock data',
   promoter: 'Inputs data for their own store',
   it: 'Technical administrator',
+  partners: 'Keys in dealer and consignment sales only',
 }
 
 // ── Credentials ─────────────────────────────────────────────────────────────
@@ -220,6 +234,7 @@ export const HOME_FOR_ROLE: Record<Role, string> = {
   warehouse: '/warehouse',
   promoter: '/today',
   it: '/users',
+  partners: '/partners',
 }
 
 // ── Who may set and see whose password ──────────────────────────────────────
@@ -239,12 +254,13 @@ export const HOME_FOR_ROLE: Record<Role, string> = {
 // Seeing a password follows the same table as setting one.
 
 const PASSWORD_TARGETS: Record<Role, Role[]> = {
-  it: ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter', 'it'],
-  md: ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter'],
-  ops: ['ops', 'finance', 'warehouse', 'promoter'],
-  pa: ['pa', 'finance', 'warehouse', 'promoter'],
+  it: ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter', 'it', 'partners'],
+  md: ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter', 'partners'],
+  ops: ['ops', 'finance', 'warehouse', 'promoter', 'partners'],
+  pa: ['pa', 'finance', 'warehouse', 'promoter', 'partners'],
   finance: ['finance'],
   warehouse: ['warehouse'],
+  partners: ['partners'],
   promoter: [],
   director: [],
 }
@@ -267,8 +283,8 @@ export const canResetPasswordOf = (actor: Person, target: Person): boolean => {
   if ((actor.role === 'ops' || actor.role === 'pa') && actor.role === target.role) {
     return actor.id === target.id
   }
-  // Finance and the Warehouse change their own only.
-  if (actor.role === 'finance' || actor.role === 'warehouse') {
+  // Finance, the Warehouse and Dealer & Consignment change their own only.
+  if (actor.role === 'finance' || actor.role === 'warehouse' || actor.role === 'partners') {
     return actor.id === target.id
   }
   return true
@@ -325,6 +341,7 @@ const DEFAULT_BLURB: Record<Role, string> = {
   warehouse: 'Pick, pack and send stock out to the stores.',
   promoter: 'Record today’s sales, count the stock, ask HQ for more.',
   it: 'Set up logins and keep the system running.',
+  partners: 'Key in each dealer’s and consignment partner’s month.',
 }
 
 /**
@@ -547,6 +564,7 @@ export const PEOPLE_GROUPS: { label: string; roles: Role[] }[] = [
   { label: 'Leadership', roles: ['director', 'md', 'ops', 'pa'] },
   { label: 'Finance', roles: ['finance'] },
   { label: 'Warehouse', roles: ['warehouse'] },
+  { label: 'Dealer & consignment', roles: ['partners'] },
   { label: 'Stores & IT', roles: ['promoter', 'it'] },
 ]
 

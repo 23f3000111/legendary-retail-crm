@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Icon } from '../ui/icons'
-import { NAV } from './nav'
+import { NAV, canOpen } from './nav'
 import { useCurrentUser } from '../../store/useAuth'
 import { useData } from '../../store/useData'
 import { CHANNEL_LABEL, locationName, locations } from '../../data/locations'
@@ -42,14 +42,17 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       group: 'Navigate',
       run: go(n.to),
     }))
-    const places: Command[] = locations.slice(0, 80).map((l) => ({
+    // Stores and orders only for a role that can open them: Dealer &
+    // Consignment Sales sees nothing of the stores (16 December), and the
+    // warehouse has no Stores page to be sent to.
+    const places: Command[] = (canOpen(user.role, '/locations') ? locations.slice(0, 80) : []).map((l) => ({
       id: `loc-${l.id}`,
       label: l.name,
       hint: `${l.code} · ${CHANNEL_LABEL[l.channel]}`,
       group: 'Stores',
       run: go(`/locations?focus=${l.id}`),
     }))
-    const pos: Command[] = orders.slice(0, 40).map((p) => ({
+    const pos: Command[] = (canOpen(user.role, '/orders/') ? orders.slice(0, 40) : []).map((p) => ({
       id: `po-${p.id}`,
       label: p.id,
       hint: `${locationName(p.locationId)} · ${STATUS_LABEL[p.status]}`,

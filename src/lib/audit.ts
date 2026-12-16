@@ -35,6 +35,7 @@ export type AuditKind =
   | 'alert'
   | 'partner'
   | 'product'
+  | 'warehouse'
 
 export const AUDIT_KIND_LABEL: Record<AuditKind, string> = {
   session: 'Sign in',
@@ -49,6 +50,7 @@ export const AUDIT_KIND_LABEL: Record<AuditKind, string> = {
   alert: 'Alerts',
   partner: 'Dealer sales',
   product: 'Products',
+  warehouse: 'Warehouse stock',
 }
 
 /**
@@ -93,6 +95,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   'promotion.updated': 'Promotion edited',
   'promotion.it_informed': 'IT told about a promotion',
   'partner.keyed': 'Dealer or consignment sales keyed in',
+  'warehouse.counted': 'Warehouse stock counted',
+  'warehouse.recorded': 'Warehouse stock in or out',
   'product.added': 'Product added',
   'product.changed': 'Product changed',
   'product.removed': 'Product taken off',
@@ -129,6 +133,7 @@ const KIND_PREFIX: Record<AuditKind, string> = {
   alert: 'alert',
   partner: 'partner',
   product: 'product',
+  warehouse: 'warehouse',
 }
 
 export type AuditTone = 'neutral' | 'active' | 'good' | 'warn' | 'critical'
@@ -151,6 +156,7 @@ export const AUDIT_KIND_TONE: Record<AuditKind, AuditTone> = {
   alert: 'neutral',
   partner: 'good',
   product: 'active',
+  warehouse: 'active',
 }
 
 export interface AuditEntry {

@@ -263,6 +263,46 @@ export interface PartnerSales {
   enteredAt: string
 }
 
+// ── The warehouse ──────────────────────────────────────────────────────────
+
+/**
+ * Why the warehouse's figure for a product moved, as the warehouse recorded it
+ * (16 December: "online sales data is not connected to this CRM … addition and
+ * minus both"). A count sets the figure; everything else moves it.
+ */
+export type WarehouseReason =
+  | 'count'
+  | 'stock_in'
+  | 'returned'
+  | 'ecommerce'
+  | 'dealer'
+  | 'consignment'
+  | 'damaged'
+  | 'sample'
+  | 'correction'
+
+/**
+ * One product's line in something the warehouse recorded. Never changed or
+ * deleted once recorded: a mistake is put right with a correction, so the
+ * history always adds up to the figure.
+ */
+export interface WarehouseMove {
+  id: string
+  /** Lines recorded together share one. */
+  entryId: string
+  skuId: string
+  reason: WarehouseReason
+  /** For a count, what is on the shelf; otherwise the change, + or −. */
+  qty: number
+  /** The dealer or consignment partner a delivery went to. */
+  partnerId?: string
+  /** The e-commerce order number, or anything else worth knowing. */
+  note?: string
+  /** Who recorded it, and when: the server's to say, not the browser's. */
+  by: string
+  at: string
+}
+
 // ── Store shape ────────────────────────────────────────────────────────────
 
 export interface CrmData {
@@ -292,4 +332,6 @@ export interface CrmData {
    * the shelf worked out from the record takes them off (28 November).
    */
   unfiledLines?: Record<string, Record<DateStr, SaleLine[]>>
+  /** What the warehouse counted, and every change it recorded since (16 December). */
+  warehouseMoves?: WarehouseMove[]
 }

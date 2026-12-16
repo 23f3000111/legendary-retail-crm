@@ -32,6 +32,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/closings', label: 'Closings', icon: 'clipboard' },
     { to: '/orders', label: 'Orders', icon: 'doc' },
     { to: '/stock', label: 'Stock', icon: 'box' },
+    { to: '/warehouse/stock', label: 'Warehouse stock', icon: 'truck', secondary: true },
     { to: '/promotions', label: 'Promotions', icon: 'sparkle', secondary: true },
     { to: '/targets', label: 'Targets', icon: 'trophy', secondary: true },
     { to: '/activity', label: 'Activity', icon: 'clock', secondary: true },
@@ -45,6 +46,8 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/stock', label: 'Stock', icon: 'box' },
     { to: '/alerts', label: 'Alerts', icon: 'bell' },
     { to: '/partners', label: 'Dealer sales', icon: 'wallet', secondary: true },
+    // The warehouse's own stock (16 December): Davy and Kelly record it too.
+    { to: '/warehouse/stock', label: 'Warehouse stock', icon: 'truck', secondary: true },
     // Davy, Kelly and Chloe keep the product list (client, 20 October).
     { to: '/catalogue', label: 'Products', icon: 'sparkle', secondary: true },
     { to: '/promotions', label: 'Promotions', icon: 'sparkle', secondary: true },
@@ -64,6 +67,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/overview', label: 'Overview', icon: 'chart', secondary: true },
     { to: '/locations', label: 'Stores', icon: 'globe', secondary: true },
     { to: '/partners', label: 'Dealer sales', icon: 'wallet', secondary: true },
+    { to: '/warehouse/stock', label: 'Warehouse stock', icon: 'truck', secondary: true },
     { to: '/catalogue', label: 'Products', icon: 'sparkle', secondary: true },
     { to: '/promotions', label: 'Promotions', icon: 'sparkle', secondary: true },
     { to: '/users', label: 'Logins', icon: 'users', secondary: true },
@@ -83,6 +87,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/orders', label: 'Orders', icon: 'doc', secondary: true },
     { to: '/closings', label: 'Closings', icon: 'clipboard', secondary: true },
     { to: '/partners', label: 'Dealer sales', icon: 'wallet', secondary: true },
+    { to: '/warehouse/stock', label: 'Warehouse stock', icon: 'truck', secondary: true },
     { to: '/users', label: 'Logins', icon: 'users', secondary: true },
     { to: '/activity', label: 'Activity', icon: 'clock', secondary: true },
   ],
@@ -96,7 +101,9 @@ export const NAV: Record<Role, NavItem[]> = {
   ],
   warehouse: [
     { to: '/warehouse', label: 'Despatch', icon: 'truck', end: true },
-    { to: '/stock', label: 'Stock', icon: 'box' },
+    // Its own stock (16 December), beside the stores'.
+    { to: '/warehouse/stock', label: 'Warehouse stock', icon: 'clipboard' },
+    { to: '/stock', label: 'Store stock', icon: 'box' },
   ],
   promoter: [
     { to: '/today', label: 'Today', icon: 'grid', end: true },
@@ -106,6 +113,8 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/orders', label: 'My orders', icon: 'doc' },
     { to: '/history', label: 'History', icon: 'clock' },
   ],
+  // Apple Yap (16 December): "only key in consignments and sales data".
+  partners: [{ to: '/partners', label: 'Dealer sales', icon: 'wallet', end: true }],
   it: [
     { to: '/users', label: 'Logins', icon: 'users', end: true },
     { to: '/locations', label: 'Stores', icon: 'globe' },

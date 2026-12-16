@@ -28,12 +28,14 @@ import {
   type Role,
 } from '../data/people'
 import { buildSeed, DEMO_TODAY } from '../data/seed'
+import { locationById } from '../data/locations'
 import { todayInMalaysia } from '../lib/dates'
 import { auditId, type AuditEntry } from '../lib/audit'
 import { closingWriteRefusal } from '../lib/editing'
 import { partnerSalesRefusal } from '../lib/partner-sales'
 import { catalogueRefusal, productOrderRefusal } from '../lib/catalogue'
 import { poWriteRefusal } from '../lib/po-machine'
+import { WAREHOUSE_KEEPERS, warehouseMoveRefusal } from '../lib/warehouse'
 import { newId } from '../lib/ids'
 import type { CrmData, DateStr, PurchaseOrder } from '../data/types'
 import {
@@ -75,17 +77,34 @@ const WRITERS: Record<DocKind, Role[]> = {
   po: ['promoter', 'ops', 'md', 'finance', 'warehouse'],
   target: ['md', 'ops'],
   promotion: ['pa', 'md', 'ops'],
-  audit: ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter', 'it'],
-  alert_read: ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter', 'it'],
+  audit: ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter', 'it', 'partners'],
+  alert_read: ['director', 'md', 'ops', 'pa', 'finance', 'warehouse', 'promoter', 'it', 'partners'],
   setting: ['md', 'it'],
-  partner_sales: ['md', 'ops', 'pa', 'finance'],
+  partner_sales: ['md', 'ops', 'pa', 'finance', 'partners'],
   product: ['md', 'ops', 'pa'],
   product_order: ['md', 'ops', 'pa'],
+  // The warehouse's own stock (16 December): its team, Kelly and Davy.
+  warehouse_move: WAREHOUSE_KEEPERS,
 }
 
-/** Documents a promoter is sent: their own store's, and nothing from the log. */
+/** A dealer or consignment partner, as opposed to one of the main stores. */
+const isPartner = (locationId?: string | null): boolean => {
+  const channel = locationId ? locationById(locationId)?.channel : undefined
+  return channel === 'dealer' || channel === 'consignment'
+}
+
+/**
+ * Documents a person is sent. A promoter: their own store's, and nothing from
+ * the log. Dealer & Consignment Sales (16 December): the partners' figures,
+ * and nothing of the stores at all — "app should not see other data".
+ */
 const visibleTo = (d: Doc, person: Person, locationId?: string): boolean => {
   if (d.kind === 'audit') return can(person.role).viewAudit
+  if (person.role === 'partners') {
+    return (d.kind === 'partner_sales' || d.kind === 'closing') && isPartner(d.locationId)
+  }
+  // The warehouse's stock is head office's and the warehouse's, not a counter's.
+  if (d.kind === 'warehouse_move') return person.role !== 'promoter'
   if (person.role !== 'promoter') return true
   if (d.kind === 'target' || d.kind === 'promotion' || d.kind === 'setting' || d.kind === 'alert_read') return true
   return !d.locationId || d.locationId === locationId
@@ -445,7 +464,9 @@ export class LocalBackend implements Backend {
               ? catalogueRefusal(d)
               : d.kind === 'product_order'
                 ? productOrderRefusal(d)
-                : d.kind === 'po'
+                : d.kind === 'warehouse_move'
+                  ? warehouseMoveRefusal(d, this.docs.get(docKey(d.kind, d.id)))
+                  : d.kind === 'po'
                   ? (() => {
                       const was = this.docs.get(docKey(d.kind, d.id))
                       return poWriteRefusal(
@@ -479,6 +500,12 @@ export class LocalBackend implements Backend {
       if (d.kind === 'partner_sales') {
         // As with the log, who keyed a figure in is the session's to say.
         const doc = { ...(d.doc as object), enteredBy: s.person.name, enteredAt: new Date().toISOString() }
+        this.write({ ...d, doc }, s.person.id)
+        continue
+      }
+      if (d.kind === 'warehouse_move') {
+        // Who recorded it and when are the session's and the server's to say.
+        const doc = { ...(d.doc as object), by: s.person.name, at: new Date().toISOString() }
         this.write({ ...d, doc }, s.person.id)
         continue
       }
@@ -516,6 +543,10 @@ export class LocalBackend implements Backend {
     const s = this.session(token)
     if (!s) return { ok: false, error: 'Sign in again.' }
     if (kind === 'audit') return { ok: false, error: 'The activity log cannot be edited.' }
+    // Mirrors remove_docs: what the warehouse recorded is put right, not deleted.
+    if (kind === 'warehouse_move') {
+      return { ok: false, error: 'What the warehouse recorded stays on record. Put a mistake right with a correction.' }
+    }
     // A filed day is changed, never deleted — deleting one would be a way
     // round asking Kelly. Mirrored in remove_docs.
     if (kind === 'closing' && s.person.role !== 'md' && s.person.role !== 'ops') {

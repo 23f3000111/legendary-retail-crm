@@ -42,7 +42,7 @@ import {
 import { catalogueRefusal, movedLines, PRODUCT_ORDER_ID, productOrderRefusal } from '../lib/catalogue'
 import { countryName, MALAYSIA_SEGMENT_LABEL, type MalaysiaSegment } from '../data/countries'
 import { basisOf, locationById, locationName } from '../data/locations'
-import { rm } from '../lib/format'
+import { num, rm } from '../lib/format'
 import { getSession, getSessionToken } from '../lib/session'
 import { auditId, getAuditActor, newestFirst, type AuditEntry, type AuditKind } from '../lib/audit'
 import { newId } from '../lib/ids'
@@ -62,6 +62,8 @@ import {
   withSale,
 } from '../lib/changes'
 import { deriveAlerts } from './selectors'
+import { selectWarehouseStock } from './warehouse'
+import { NOTE_MAX, WAREHOUSE_KEEPERS, WAREHOUSE_REASONS } from '../lib/warehouse'
 import type {
   Alert,
   Closing,
@@ -74,6 +76,8 @@ import type {
   PurchaseOrder,
   SaleLine,
   Target,
+  WarehouseMove,
+  WarehouseReason,
 } from '../data/types'
 import type { Promotion } from '../data/promotions'
 import { DEMO_TODAY } from '../data/seed'
@@ -81,8 +85,11 @@ import { DEMO_TODAY } from '../data/seed'
 /** Corrections are allowed for three days after the period (Q19). */
 export { CORRECTION_WINDOW_DAYS }
 
-/** Who keys in dealers' and consignment partners' monthly sales. Mirrored on the server. */
-export const PARTNER_KEYERS: Role[] = ['md', 'ops', 'pa', 'finance']
+/**
+ * Who keys in dealers' and consignment partners' monthly sales: head office,
+ * and Dealer & Consignment Sales (16 December). Mirrored on the server.
+ */
+export const PARTNER_KEYERS: Role[] = ['md', 'ops', 'pa', 'finance', 'partners']
 
 /** A product as the Products screen sends it: a new one, or a change to one on the range. */
 export interface ProductInput {
@@ -288,6 +295,27 @@ export interface DataState extends CrmData {
   }) => Result
 
   /**
+   * What is on the warehouse's shelf, product by product (16 December). A
+   * count sets each product's figure; a product left out keeps its own. The
+   * warehouse team, Kelly and Davy only.
+   */
+  countWarehouse: (args: { counts: { skuId: string; counted: number }[]; note?: string }) => Result
+  /**
+   * Stock in or out of the warehouse that the CRM cannot see for itself — an
+   * e-commerce sale, a dealer's or consignment partner's delivery, stock
+   * arriving, a correction. Quantities are units, 1 or more; the reason says
+   * which way they go, and a correction's `direction` does. Store orders come
+   * off by themselves when they are sent.
+   */
+  recordWarehouse: (args: {
+    reason: Exclude<WarehouseReason, 'count'>
+    lines: { skuId: string; qty: number }[]
+    direction?: 1 | -1
+    partnerId?: string
+    note?: string
+  }) => Result
+
+  /**
    * Adds a product to the range, or changes one's prices and reorder level
    * (client, 20 October). Davy, Kelly and Chloe only.
    */
@@ -350,6 +378,7 @@ function rebuild(today: DateStr): CrmData & { users: Person[]; unfiledLines: Dat
   const promotions = live<Promotion>('promotion')
   const audit = live<AuditEntry>('audit').sort(newestFirst)
   const partnerSales = live<PartnerSales>('partner_sales')
+  const warehouseMoves = live<WarehouseMove>('warehouse_move')
   const readIds = new Set(live<{ id: string }>('alert_read').map((r) => r.id))
 
   const liveLines: Record<string, SaleLine[]> = {}
@@ -376,6 +405,7 @@ function rebuild(today: DateStr): CrmData & { users: Person[]; unfiledLines: Dat
     liveLines,
     users: people,
     partnerSales,
+    warehouseMoves,
   }
   const alerts: Alert[] = deriveAlerts(base, readIds)
   return { ...base, alerts, users: people, unfiledLines }
@@ -410,6 +440,7 @@ const empty = (): CrmData => ({
   liveLines: {},
   users: seedPeople,
   partnerSales: [],
+  warehouseMoves: [],
 })
 
 /**
@@ -1164,7 +1195,7 @@ export const useData = create<DataState>()((set, get) => {
       const who = me()
       if (!who) return { ok: false, error: 'Sign in again.' }
       if (!PARTNER_KEYERS.includes(who.role)) {
-        return { ok: false, error: 'Only Davy, Kelly, Chloe or Finance can key in dealer and consignment sales.' }
+        return { ok: false, error: 'Only Davy, Kelly, Chloe, Finance or Dealer & Consignment Sales can key in dealer and consignment sales.' }
       }
       if (!/^\d{4}-\d{2}$/.test(month)) return { ok: false, error: 'Choose a month.' }
       if (month > monthKey(get().today)) return { ok: false, error: 'That month has not started yet.' }
@@ -1219,6 +1250,111 @@ export const useData = create<DataState>()((set, get) => {
         action: 'partner.keyed',
         summary: `Keyed in ${monthLabel(month)} sales for ${changes.length} ${changes.length === 1 ? 'partner' : 'partners'}`,
         detail: changes.join(' · '),
+      })
+      return { ok: true }
+    },
+
+    // ── The warehouse's own stock (16 December) ──────────────────────
+    countWarehouse: ({ counts, note }) => {
+      const who = me()
+      if (!who) return { ok: false, error: 'Sign in again.' }
+      if (!can(who.role).canEdit || !WAREHOUSE_KEEPERS.includes(who.role)) {
+        return { ok: false, error: 'Only the warehouse team, Kelly or Davy can change the warehouse stock.' }
+      }
+      if (counts.length === 0) return { ok: false, error: 'Type what is on the shelf for at least one product.' }
+      const seen = new Set<string>()
+      for (const c of counts) {
+        if (seen.has(c.skuId)) return { ok: false, error: `${skuLabel(c.skuId)} is in the count twice.` }
+        seen.add(c.skuId)
+        if (!Number.isInteger(c.counted) || c.counted < 0) {
+          return { ok: false, error: `${skuLabel(c.skuId)} needs a whole number, 0 or more.` }
+        }
+      }
+      const said = note?.trim()
+      if (said && said.length > NOTE_MAX) return { ok: false, error: `Keep the note shorter than ${NOTE_MAX} characters.` }
+
+      const before = new Map(selectWarehouseStock(get()).map((r) => [r.skuId, r]))
+      const at = new Date().toISOString()
+      const entryId = newId()
+      const moves: WarehouseMove[] = counts.map((c) => ({
+        id: newId(),
+        entryId,
+        skuId: c.skuId,
+        reason: 'count',
+        qty: c.counted,
+        ...(said ? { note: said } : {}),
+        by: who.name,
+        at,
+      }))
+      write(moves.map((m) => ({ kind: 'warehouse_move' as const, id: m.id, day: get().today, doc: m })))
+      const units = counts.reduce((a, c) => a + c.counted, 0)
+      get().record({
+        kind: 'warehouse',
+        action: 'warehouse.counted',
+        summary: `Counted ${counts.length} ${counts.length === 1 ? 'product' : 'products'} at the warehouse — ${num(units)} ${units === 1 ? 'unit' : 'units'}`,
+        entityId: entryId,
+        detail: counts
+          .map((c) => {
+            const was = before.get(c.skuId)
+            return `${skuLabel(c.skuId)}: ${was?.counted ? `${num(was.onHand)} → ` : ''}${num(c.counted)}`
+          })
+          .join(' · '),
+      })
+      return { ok: true }
+    },
+
+    recordWarehouse: ({ reason, lines, direction, partnerId, note }) => {
+      const who = me()
+      if (!who) return { ok: false, error: 'Sign in again.' }
+      if (!can(who.role).canEdit || !WAREHOUSE_KEEPERS.includes(who.role)) {
+        return { ok: false, error: 'Only the warehouse team, Kelly or Davy can change the warehouse stock.' }
+      }
+      const kind = WAREHOUSE_REASONS.find((r) => r.reason === reason)
+      if (!kind) return { ok: false, error: 'Choose why the stock moved.' }
+      const sign = kind.sign || direction
+      if (sign !== 1 && sign !== -1) {
+        return { ok: false, error: 'Say whether the correction adds to the figure or takes off it.' }
+      }
+      const partner = reason === 'dealer' || reason === 'consignment' ? (partnerId ? locationById(partnerId) : undefined) : undefined
+      if (reason === 'dealer' && partner?.channel !== 'dealer') return { ok: false, error: 'Say which dealer it went to.' }
+      if (reason === 'consignment' && partner?.channel !== 'consignment') {
+        return { ok: false, error: 'Say which consignment partner it went to.' }
+      }
+      if (lines.length === 0) return { ok: false, error: 'Add at least one product.' }
+      const seen = new Set<string>()
+      for (const l of lines) {
+        if (seen.has(l.skuId)) return { ok: false, error: `${skuLabel(l.skuId)} is on it twice.` }
+        seen.add(l.skuId)
+        if (!Number.isInteger(l.qty)) return { ok: false, error: `${skuLabel(l.skuId)} needs a whole number of units.` }
+        if (l.qty <= 0) return { ok: false, error: `${skuLabel(l.skuId)} needs a quantity of more than 0.` }
+      }
+      const said = note?.trim()
+      if (said && said.length > NOTE_MAX) return { ok: false, error: `Keep the note shorter than ${NOTE_MAX} characters.` }
+
+      const at = new Date().toISOString()
+      const entryId = newId()
+      const moves: WarehouseMove[] = lines.map((l) => ({
+        id: newId(),
+        entryId,
+        skuId: l.skuId,
+        reason,
+        qty: sign * l.qty,
+        ...(partner ? { partnerId: partner.id } : {}),
+        ...(said ? { note: said } : {}),
+        by: who.name,
+        at,
+      }))
+      write(moves.map((m) => ({ kind: 'warehouse_move' as const, id: m.id, day: get().today, doc: m })))
+      const units = lines.reduce((a, l) => a + l.qty, 0)
+      get().record({
+        kind: 'warehouse',
+        action: 'warehouse.recorded',
+        summary: `${kind.label}${partner ? `, ${partner.shortName}` : ''} — ${num(units)} ${units === 1 ? 'unit' : 'units'} of ${lines.length} ${lines.length === 1 ? 'product' : 'products'}`,
+        entityId: entryId,
+        detail: [
+          ...moves.map((m) => `${skuLabel(m.skuId)} ${m.qty > 0 ? '+' : '−'}${num(Math.abs(m.qty))}`),
+          ...(said ? [`Note: ${said}`] : []),
+        ].join(' · '),
       })
       return { ok: true }
     },

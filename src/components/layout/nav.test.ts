@@ -46,6 +46,34 @@ describe('where the partners’ months are keyed in (20 November)', () => {
   })
 })
 
+// 16 December: Apple Yap "only key in consignments and sales data".
+describe('the Dealer & Consignment Sales login (16 December)', () => {
+  it('opens Dealer sales and nothing else', () => {
+    expect(canOpen('partners', '/partners')).toBe(true)
+    for (const path of [
+      '/overview', '/operations', '/finance', '/analytics', '/locations', '/stores/pavilion-5', '/closings',
+      '/orders', '/orders/PO-261004-QFCH', '/stock', '/warehouse', '/warehouse/stock', '/alerts', '/catalogue',
+      '/promotions', '/targets', '/users', '/activity', '/today', '/sell', '/close', '/history',
+    ]) {
+      expect(canOpen('partners', path), path).toBe(false)
+    }
+  })
+})
+
+// 16 December: the warehouse's own stock. The warehouse, Kelly and Davy record
+// it, Chloe and the Director read it; Despatch stays the warehouse's.
+describe('who opens Warehouse stock (16 December)', () => {
+  it('lets the warehouse and head office open it, and not Finance, the stores, IT or Dealer & Consignment Sales', () => {
+    for (const role of ['warehouse', 'md', 'ops', 'pa', 'director'] as const) {
+      expect(canOpen(role, '/warehouse/stock'), role).toBe(true)
+    }
+    for (const role of ['finance', 'promoter', 'it', 'partners'] as const) {
+      expect(canOpen(role, '/warehouse/stock'), role).toBe(false)
+    }
+    expect(canOpen('ops', '/warehouse')).toBe(false)
+  })
+})
+
 describe('who keeps the product list (20 October)', () => {
   it('lets Davy, Kelly and Chloe open Products', () => {
     for (const role of ['md', 'ops', 'pa'] as const) expect(canOpen(role, '/catalogue'), role).toBe(true)

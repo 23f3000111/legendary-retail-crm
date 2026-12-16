@@ -14,6 +14,9 @@ import {
   totalsFor,
 } from './selectors'
 import type { LocalBackend } from '../api/local'
+import type { PutDoc } from '../api/backend'
+import { locationById } from '../data/locations'
+import type { Person } from '../data/people'
 import type { Closing, CrmData, PartnerSales, SaleLine } from '../data/types'
 
 /**
@@ -273,6 +276,7 @@ describe('keying in a month', () => {
   })
 
   it('is head office’s job — not a promoter’s or the warehouse’s, in the app or on the server', () => {
+    // (Apple Yap's job too, from 16 December: below.)
     const [a] = dealers()
     signInAs(lb, 'teokoknian', 'klia-t2')
     expect(
@@ -295,5 +299,70 @@ describe('keying in a month', () => {
       ])
       expect(direct.ok, who).toBe(false)
     }
+  })
+})
+
+// 16 December: "create another staff called Appleyap that only have sales data
+// of consignments and dealer, and does that staff do Kelly job and put in the
+// sales data manually" — and "app should not see other data, only key in".
+describe('Apple Yap, who keys in dealers and consignment and sees nothing else (16 December)', () => {
+  let lb: LocalBackend
+  const apple: Person = {
+    id: 'appleyap',
+    username: 'appleyap',
+    name: 'Apple Yap',
+    email: 'appleyap@legendary.com.my',
+    role: 'partners',
+    title: 'Dealer & Consignment Sales',
+    blurb: '',
+    initials: 'AY',
+    home: '/partners',
+    accent: 'blue',
+    passwordSetAt: '2026-12-16T09:00:00+08:00',
+    passwordSetBy: 'Chloe Chock',
+    passwordChanges: 0,
+    active: true,
+  }
+  beforeEach(async () => {
+    lb = startFixture('chloe')
+    const added = await lb.addPerson(lb.openSessionForTests('chloe'), apple, 'Apple-keys-2026')
+    expect(added.ok, added.error).toBe(true)
+    signInAs(lb, 'appleyap')
+  })
+
+  it('keys in a month as Kelly does, under her own name', async () => {
+    const [a] = partnersIn('consignment')
+    const result = useData.getState().savePartnerSales({ month: '2026-07', figures: [{ locationId: a.id, revenueMYR: 3400 }] })
+    expect(result.ok, result.error).toBe(true)
+    await settle()
+    const filed = lb.allDocs().find((d) => d.kind === 'partner_sales' && d.id === `${a.id}::2026-07`)?.doc as PartnerSales
+    expect(filed).toMatchObject({ revenueMYR: 3400, enteredBy: 'Apple Yap' })
+  })
+
+  it('is sent the partners’ figures, and no store’s sales, closings, orders or log', () => {
+    const sent = lb.loadSync(lb.openSessionForTests('appleyap')).docs
+    expect(sent.length).toBeGreaterThan(0)
+    for (const d of sent) {
+      expect(d.kind === 'partner_sales' || d.kind === 'closing', d.kind).toBe(true)
+      expect(['dealer', 'consignment'], d.id).toContain(locationById(d.locationId ?? '')?.channel)
+    }
+    const state = useData.getState()
+    expect(state.purchaseOrders).toHaveLength(0)
+    expect(Object.keys(state.liveLines)).toHaveLength(0)
+    expect(state.audit).toHaveLength(0)
+    expect(state.targets).toHaveLength(0)
+    expect(state.promotions).toHaveLength(0)
+  })
+
+  it('may write nothing but those figures', () => {
+    const token = lb.openSessionForTests('appleyap')
+    const tries: PutDoc[] = [
+      { kind: 'sale_line', id: 'x-sale', locationId: 'pavilion-5', day: '2026-11-03', doc: { skuId: 'orchid-retail', qty: 1 } },
+      { kind: 'po', id: 'x-po', locationId: 'pavilion-5', doc: {} },
+      { kind: 'target', id: 'pavilion-5::2026-12', locationId: 'pavilion-5', doc: {} },
+      { kind: 'promotion', id: 'x-promo', doc: {} },
+      { kind: 'product', id: 'x-product', doc: {} },
+    ]
+    for (const d of tries) expect(lb.putSync(token, [d]).ok, d.kind).toBe(false)
   })
 })

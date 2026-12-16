@@ -22,6 +22,7 @@ import { StockPage } from './pages/hq/StockPage'
 import { Alerts } from './pages/hq/Alerts'
 import { Finance } from './pages/hq/Finance'
 import { Warehouse } from './pages/hq/Warehouse'
+import { WarehouseStock } from './pages/hq/WarehouseStock'
 import { Catalogue } from './pages/hq/Catalogue'
 import { Promotions } from './pages/hq/Promotions'
 import { Targets } from './pages/hq/Targets'
@@ -166,6 +167,7 @@ export default function App() {
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/finance" element={<Finance />} />
           <Route path="/warehouse" element={<Warehouse />} />
+          <Route path="/warehouse/stock" element={<WarehouseStock />} />
           <Route path="/catalogue" element={<Catalogue />} />
           <Route path="/promotions" element={<Promotions />} />
           <Route path="/targets" element={<Targets />} />

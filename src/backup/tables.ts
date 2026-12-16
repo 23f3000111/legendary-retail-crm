@@ -34,6 +34,7 @@ const KIND_TABLES: [kind: string, name: string, monthColumn?: string][] = [
   ['target', 'targets'],
   ['promotion', 'promotions'],
   ['product', 'products'],
+  ['warehouse_move', 'warehouse-stock', 'at'],
   ['audit', 'activity', 'at'],
   ['alert_read', 'alerts-read'],
   ['setting', 'app-settings'],

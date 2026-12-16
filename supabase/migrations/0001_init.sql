@@ -216,12 +216,15 @@ language sql immutable as $$
     when 'audit'      then true
     when 'alert_read' then true
     when 'setting'    then r in ('md','it')
-    -- A dealer's or consignment partner's month, keyed in at head office.
-    when 'partner_sales' then r in ('md','ops','pa','finance')
+    -- A dealer's or consignment partner's month, keyed in at head office, and
+    -- by Dealer & Consignment Sales (16 December).
+    when 'partner_sales' then r in ('md','ops','pa','finance','partners')
     -- A line of the range, added, changed or taken off by Davy, Kelly or Chloe.
     when 'product'    then r in ('md','ops','pa')
     -- The order the range is listed in, arranged by the same three (16 November).
     when 'product_order' then r in ('md','ops','pa')
+    -- The warehouse's own stock, kept by its team, Kelly and Davy (16 December).
+    when 'warehouse_move' then r in ('warehouse','md','ops')
     else false end
 $$;
 
@@ -233,18 +236,19 @@ declare
 begin
   if target_hidden and actor_id <> target_id then return false; end if;
   targets := case actor_role
-    when 'it'        then array['director','md','ops','pa','finance','warehouse','promoter','it']
-    when 'md'        then array['director','md','ops','pa','finance','warehouse','promoter']
-    when 'ops'       then array['ops','finance','warehouse','promoter']
-    when 'pa'        then array['pa','finance','warehouse','promoter']
+    when 'it'        then array['director','md','ops','pa','finance','warehouse','promoter','it','partners']
+    when 'md'        then array['director','md','ops','pa','finance','warehouse','promoter','partners']
+    when 'ops'       then array['ops','finance','warehouse','promoter','partners']
+    when 'pa'        then array['pa','finance','warehouse','promoter','partners']
     when 'finance'   then array['finance']
     when 'warehouse' then array['warehouse']
+    when 'partners'  then array['partners']
     else array[]::text[] end;
   if not (target_role = any(targets)) then return false; end if;
-  -- Ops and the PA reach their own role only for themselves; Finance and the
-  -- Warehouse change their own only.
+  -- Ops and the PA reach their own role only for themselves; Finance, the
+  -- Warehouse and Dealer & Consignment Sales change their own only.
   if actor_role in ('ops','pa') and actor_role = target_role then return actor_id = target_id; end if;
-  if actor_role in ('finance','warehouse') then return actor_id = target_id; end if;
+  if actor_role in ('finance','warehouse','partners') then return actor_id = target_id; end if;
   return true;
 end $$;
 
@@ -506,6 +510,13 @@ begin
     and (
       case
         when d.kind = 'audit' then _views_audit(s.role)
+        -- Dealer & Consignment Sales (16 December): the partners' figures and
+        -- nothing of the stores — "app should not see other data". Mirrors
+        -- `visibleTo` in local.ts.
+        when s.role = 'partners' then d.kind in ('partner_sales', 'closing')
+          and exists (select 1 from locations l where l.id = d.location_id and l.channel in ('dealer', 'consignment'))
+        -- The warehouse's stock is head office's and the warehouse's, not a counter's.
+        when d.kind = 'warehouse_move' then s.role <> 'promoter'
         when s.role <> 'promoter' then true
         when d.kind in ('target','promotion','setting','alert_read') then true
         else d.location_id is null or d.location_id = s.location_id
@@ -751,6 +762,67 @@ begin
   return null;
 end $$;
 
+-- A product's line in what the warehouse counted or recorded going in or out
+-- (16 December). Mirrors `warehouseMoveRefusal` in src/lib/warehouse.ts; keep
+-- the two in step.
+--
+-- New, never a rewrite: a mistake is put right with a correction, so the
+-- history always adds up to the figure. The warehouse's, not a store's; a
+-- product, a reason, and a whole number of units that moves the way the reason
+-- says; a named partner for a dealer or consignment delivery, and for nothing
+-- else. Every check that casts comes after the check that it is a number.
+create or replace function _warehouse_move_refusal(p_old docs, d jsonb) returns text
+language plpgsql stable as $$
+declare
+  e jsonb := d->'doc';
+  reason text := d->'doc'->>'reason';
+  label text;
+  q numeric;
+  partner_channel text;
+begin
+  if p_old.id is not null then
+    return 'What the warehouse recorded stays as it was. Put a mistake right with a correction.';
+  end if;
+  if d->>'location_id' is not null then return 'Warehouse stock belongs to the warehouse, not to a store.'; end if;
+  if coalesce(d->>'id', '') !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$' or e->>'id' is distinct from d->>'id' then
+    return 'That line does not match its record.';
+  end if;
+  if jsonb_typeof(e->'entryId') is distinct from 'string' or btrim(e->>'entryId') = '' then
+    return 'That line does not match its record.';
+  end if;
+  if jsonb_typeof(e->'skuId') is distinct from 'string' or btrim(e->>'skuId') = '' then return 'Choose the product.'; end if;
+  label := case reason
+    when 'stock_in' then 'Stock in' when 'returned' then 'Returned' when 'ecommerce' then 'E-commerce sale'
+    when 'dealer' then 'Sent to a dealer' when 'consignment' then 'Sent to a consignment partner'
+    when 'damaged' then 'Damaged' when 'sample' then 'Sample or gift' when 'correction' then 'Correction'
+    when 'count' then 'Counted' else null end;
+  if label is null then return 'Choose why the stock moved.'; end if;
+  if jsonb_typeof(e->'qty') is distinct from 'number' then return 'A quantity is a whole number of units.'; end if;
+  q := (e->>'qty')::numeric;
+  if q <> trunc(q) then return 'A quantity is a whole number of units.'; end if;
+  if reason = 'count' then
+    if q < 0 then return 'A count is 0 or more.'; end if;
+  else
+    if q = 0 then return 'Type a quantity of more than 0.'; end if;
+    if reason in ('ecommerce', 'dealer', 'consignment', 'damaged', 'sample') and q > 0 then
+      return label || ' takes stock off.';
+    end if;
+    if reason in ('stock_in', 'returned') and q < 0 then return label || ' adds stock.'; end if;
+  end if;
+  select channel into partner_channel from locations where id = e->>'partnerId';
+  if reason = 'dealer' and partner_channel is distinct from 'dealer' then return 'Say which dealer it went to.'; end if;
+  if reason = 'consignment' and partner_channel is distinct from 'consignment' then
+    return 'Say which consignment partner it went to.';
+  end if;
+  if reason not in ('dealer', 'consignment') and e ? 'partnerId' then
+    return 'A partner goes with only a dealer or consignment delivery.';
+  end if;
+  if e ? 'note' and (jsonb_typeof(e->'note') is distinct from 'string' or length(e->>'note') > 500) then
+    return 'Keep the note shorter than 500 characters.';
+  end if;
+  return null;
+end $$;
+
 create or replace function put_docs(p_token text, p_docs jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
@@ -782,6 +854,10 @@ begin
       select * into filed from docs where kind = 'po' and id = d->>'id';
       refused := _po_refusal(s.role, filed, d->'doc');
     end if;
+    if refused is null and d->>'kind' = 'warehouse_move' then
+      select * into filed from docs where kind = 'warehouse_move' and id = d->>'id';
+      refused := _warehouse_move_refusal(filed, d);
+    end if;
     if refused is not null then
       return jsonb_build_object('ok', false, 'error', refused);
     end if;
@@ -805,6 +881,10 @@ begin
       if d->>'kind' in ('product', 'product_order') then
         -- And who changed a product, or the order of the range.
         body := body || jsonb_build_object('changedBy', s.name, 'changedAt', _now_text());
+      end if;
+      if d->>'kind' = 'warehouse_move' then
+        -- And who recorded the warehouse's stock, and when: the server's clock.
+        body := body || jsonb_build_object('by', s.name, 'at', _now_text());
       end if;
       insert into docs(kind, id, location_id, day, doc, updated_by, updated_at, deleted)
         values (d->>'kind', d->>'id', d->>'location_id', d->>'day', body, s.person_id, now(), false)
@@ -836,6 +916,12 @@ begin
   -- the range, never deleted (20 October). Mirrors removeSync in local.ts.
   if p_kind = 'product' then
     return jsonb_build_object('ok', false, 'error', 'A product is taken off the range, never deleted.');
+  end if;
+  -- What the warehouse recorded is put right, never deleted (16 December).
+  -- Mirrors removeSync in local.ts.
+  if p_kind = 'warehouse_move' then
+    return jsonb_build_object('ok', false, 'error',
+      'What the warehouse recorded stays on record. Put a mistake right with a correction.');
   end if;
 
   foreach one_id in array p_ids loop
@@ -961,7 +1047,8 @@ language sql immutable as $$
     when 'director' then 'Director (Founder)' when 'md' then 'Managing Director'
     when 'ops' then 'Operational Manager' when 'pa' then 'PA to the MD'
     when 'finance' then 'Finance Department' when 'warehouse' then 'Warehouse Team'
-    when 'promoter' then 'Store Promoter' when 'it' then 'IT' else r end
+    when 'promoter' then 'Store Promoter' when 'it' then 'IT'
+    when 'partners' then 'Dealer & Consignment Sales' else r end
 $$;
 
 create or replace function reveal_password(p_token text, p_target text) returns jsonb
