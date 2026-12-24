@@ -18,7 +18,7 @@
 import { create } from 'zustand'
 import { backend, localBackend } from '../api'
 import { docKey, type Doc, type DocKind, type PutDoc, type Result, type Snapshot } from '../api/backend'
-import { canClearAccounts, canTransition, lockedOrderRefusal } from '../lib/po-machine'
+import { canClearAccounts, canTransition, lockedOrderRefusal, ORDER_APPROVED } from '../lib/po-machine'
 import { can, seedPeople, ROLE_LABEL, type Person, type Role } from '../data/people'
 import { formatDate, monthKey, monthLabel, todayInMalaysia } from '../lib/dates'
 import {
@@ -1052,7 +1052,7 @@ export const useData = create<DataState>()((set, get) => {
           error:
             po.status === 'submitted' || po.status === 'rejected'
               ? 'You cannot change this order.'
-              : 'Kelly has approved this order, so it can no longer be changed. Ask for anything else on a new one.',
+              : ORDER_APPROVED,
         }
       }
       if (lines.length === 0) return { ok: false, error: 'An order needs at least one item.' }

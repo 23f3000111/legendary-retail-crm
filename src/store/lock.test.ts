@@ -224,15 +224,13 @@ describe('a store ordering a locked product', () => {
       }
     })
 
-    it('holds an order Kelly has approved to the same', async () => {
+    it('cannot be raised once Kelly has approved the order', async () => {
       const send = await lockedSince('approved')
-      expect(send('approved', [line('orchid-retail', 48)]).error).toMatch(LOCKED)
-      expect(send('approved', [line('orchid-retail', 24)]).ok).toBe(true)
+      expect(send('approved', [line('orchid-retail', 48)]).error).toMatch(/^Kelly has approved this order/)
     })
 
     it('never stops a store receiving what was already on its way', async () => {
       const send = await lockedSince('in_transit')
-      expect(send('received', [line('orchid-retail', 48)]).error).toMatch(LOCKED)
       expect(send('received', [line('orchid-retail', 24)]).ok).toBe(true)
     })
   })

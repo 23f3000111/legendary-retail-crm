@@ -18,6 +18,7 @@
  */
 import type { PoEvent, PoStatus, PurchaseOrder } from '../data/types'
 import type { Role } from '../data/people'
+import { sameContent } from './editing'
 
 interface Transition {
   to: PoStatus
@@ -111,6 +112,10 @@ export const canTransition = (from: PoStatus, to: PoStatus, role: Role): boolean
 export const actsOnOrders = (role: Role): boolean =>
   role === 'finance' || Object.values(TRANSITIONS).some((moves) => moves.some((t) => t.by.includes(role)))
 
+/** What a store is told when it changes an order that has moved on. */
+export const ORDER_APPROVED =
+  'Kelly has approved this order, so it can no longer be changed. Ask for anything else on a new one.'
+
 /**
  * Whether an order may be written as `after`, over `before`. The local
  * backend's twin of `_po_refusal` in `0001_init.sql`; keep the two in step.
@@ -121,16 +126,27 @@ export const actsOnOrders = (role: Role): boolean =>
  * order starts as a draft or is sent straight away; a write that keeps the
  * status — a change while it waits, Finance's clearance — goes through; and
  * a store sends an order again after Kelly has turned it down.
+ *
+ * Its items are the store's to change only until Kelly approves them, or after
+ * she has turned them down (24 December). From then on the warehouse works
+ * from them, and the store receives them as they were sent.
  */
 export const poWriteRefusal = (
   role: Role,
-  before: Pick<PurchaseOrder, 'status'> | undefined,
-  after: Pick<PurchaseOrder, 'status'>,
+  before: Pick<PurchaseOrder, 'status' | 'lines'> | undefined,
+  after: Pick<PurchaseOrder, 'status' | 'lines'>,
 ): string | null => {
   if (!before) {
     return after.status === 'draft' || after.status === 'submitted'
       ? null
       : 'A new order starts as a draft, or is sent to Kelly.'
+  }
+  if (
+    role === 'promoter' &&
+    !['draft', 'submitted', 'rejected'].includes(before.status) &&
+    !sameContent(before.lines, after.lines)
+  ) {
+    return ORDER_APPROVED
   }
   if (after.status === before.status) return null
   if (canTransition(before.status, after.status, role)) return null
@@ -156,10 +172,11 @@ const askedOf = (lines: PurchaseOrder['lines']): Map<string, number> => {
  * twin of `_locked_order_refusal` in `0001_init.sql`; keep the two in step.
  *
  * Only what a store sends is held to it: a draft may keep a locked line until
- * it is sent, and Kelly and Davy decide for themselves. A product already on
- * the order when it was locked may stay or go down, never up, however far the
- * order has gone. It is counted over all its lines, and a quantity that is not
- * a number counts as more: the app sends neither, a request made by hand could.
+ * it is sent, and Kelly and Davy decide for themselves. A product already
+ * waiting with Kelly when it was locked may stay or go down, never up. It is
+ * counted over all its lines, and a quantity that is not a number counts as
+ * more: the app sends neither, a request made by hand could. Once she has
+ * approved it, `poWriteRefusal` keeps every item as it is.
  */
 export const lockedOrderRefusal = (
   role: Role,
@@ -167,10 +184,9 @@ export const lockedOrderRefusal = (
   after: Pick<PurchaseOrder, 'status' | 'lines'>,
   lockedName: (skuId: string) => string | undefined,
 ): string | null => {
-  if (role !== 'promoter' || after.status === 'draft') return null
+  if (role !== 'promoter' || after.status !== 'submitted') return null
   // Sent for the first time, or again after a refusal, it is a new ask.
-  const sentNow = after.status === 'submitted' && before?.status !== 'submitted'
-  const had = askedOf(before && !sentNow ? before.lines : [])
+  const had = askedOf(before?.status === 'submitted' ? before.lines : [])
   const names = [...askedOf(after.lines)]
     .filter(([skuId, qty]) => !(qty <= (had.get(skuId) ?? -1)))
     .flatMap(([skuId]) => lockedName(skuId) ?? [])

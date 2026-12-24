@@ -483,6 +483,55 @@ try {
   const kellyApproves = await put(kelly, order('PO-VERIFY-SENT', 'approved'))
   check('Kelly approves it', kellyApproves.r.ok === true, kellyApproves.r.error)
 
+  // Once Kelly has approved an order its items are not the store's to change,
+  // however the request is made, and it receives what the warehouse sent (24
+  // December). An item is [product, asked for, approved, packed].
+  const items = (status, ...lines) => [
+    {
+      kind: 'po',
+      id: 'PO-VERIFY-ITEMS',
+      location_id: 'melaka',
+      doc: {
+        id: 'PO-VERIFY-ITEMS',
+        locationId: 'melaka',
+        status,
+        events: [],
+        lines: lines.map(([skuId, qtyRequested, qtyApproved = null, qtyShipped = null]) => ({
+          skuId, qtyRequested, qtyApproved, qtyShipped,
+        })),
+      },
+    },
+  ]
+  await put(solo, items('submitted', ['orchid-retail', 24], ['violet-retail', 12]))
+  const trims = await put(kelly, items('approved', ['orchid-retail', 24, 18], ['violet-retail', 12, 12]))
+  check('Kelly approves less than was asked for', trims.r.ok === true, trims.r.error)
+  for (const [what, ...lines] of [
+    ['ask for more', ['orchid-retail', 48, 18], ['violet-retail', 12, 12]],
+    ['approve more', ['orchid-retail', 24, 24], ['violet-retail', 12, 12]],
+    ['add a product', ['orchid-retail', 24, 18], ['violet-retail', 12, 12], ['wish-2-retail', 6, 6]],
+    ['take a product off', ['orchid-retail', 24, 18]],
+  ]) {
+    const tried = await put(solo, items('approved', ...lines))
+    check(`the store cannot ${what} after that`, tried.r.ok === false, tried.r.error ?? 'it went through')
+  }
+  const sentOut = [['orchid-retail', 24, 18, 10], ['violet-retail', 12, 12, 12]]
+  const packsShort = await put(warehouse, items('packed', ...sentOut))
+  check('the warehouse packs less than was approved', packsShort.r.ok === true, packsShort.r.error)
+  const dispatched = await put(warehouse, items('in_transit', ...sentOut))
+  check('and sends it', dispatched.r.ok === true, dispatched.r.error)
+  const receivesMore = await put(solo, items('received', ['orchid-retail', 24, 18, 18], ['violet-retail', 12, 12, 12]))
+  check('the store cannot receive more than was sent', receivesMore.r.ok === false, receivesMore.r.error ?? 'it went through')
+  const receivesSent = await put(solo, items('received', ...sentOut))
+  check('it receives what was sent', receivesSent.r.ok === true, receivesSent.r.error)
+  const afterwards = await put(solo, items('received', ['orchid-retail', 24, 18, 18], ['violet-retail', 12, 12, 12]))
+  check('and cannot change it afterwards', afterwards.r.ok === false, afterwards.r.error ?? 'it went through')
+  const { l: onRecord } = await one("select doc->'lines' l from docs where kind = 'po' and id = 'PO-VERIFY-ITEMS'")
+  check(
+    'so the record is what the warehouse sent',
+    JSON.stringify(onRecord.map((l) => l.qtyShipped)) === '[10,12]',
+    JSON.stringify(onRecord),
+  )
+
   // A product head office has locked, as there is no stock of it (24
   // December): no store sends an order with it on, whatever version its phone
   // is running. A made-up product, so no real one's lock is touched.

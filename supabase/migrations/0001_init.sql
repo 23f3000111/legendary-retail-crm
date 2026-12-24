@@ -618,6 +618,10 @@ end $$;
 -- turned back into a draft and deleted, by any other route. A new order starts
 -- as a draft or is sent; a write that keeps the status goes through; a store
 -- sends an order again after Kelly has turned it down.
+--
+-- Its items are the store's to change only until Kelly approves them, or after
+-- she has turned them down (24 December). From then on the warehouse works
+-- from them, and the store receives them as they were sent.
 create or replace function _po_refusal(p_role text, p_old docs, p_new jsonb) returns text
 language plpgsql immutable as $$
 declare
@@ -627,6 +631,10 @@ begin
   if p_old.id is null or p_old.deleted then
     if coalesce(now_status, '') in ('draft', 'submitted') then return null; end if;
     return 'A new order starts as a draft, or is sent to Kelly.';
+  end if;
+  if p_role = 'promoter' and coalesce(was, '') not in ('draft', 'submitted', 'rejected')
+     and (p_new->'lines') is distinct from (p_old.doc->'lines') then
+    return 'Kelly has approved this order, so it can no longer be changed. Ask for anything else on a new one.';
   end if;
   if now_status is not distinct from was then return null; end if;
   if p_role = 'promoter' and (was, now_status) in (('draft', 'submitted'), ('rejected', 'submitted')) then
@@ -657,10 +665,11 @@ $$;
 -- src/lib/po-machine.ts; keep the two in step.
 --
 -- Only what a store sends is held to it: a draft may keep a locked line until
--- it is sent, and Kelly and Davy decide for themselves. A product already on
--- the order when it was locked may stay or go down, never up, however far the
--- order has gone. It is counted over all its lines, and a quantity that is not
--- a number counts as more: the app sends neither, a request made by hand could.
+-- it is sent, and Kelly and Davy decide for themselves. A product already
+-- waiting with Kelly when it was locked may stay or go down, never up. It is
+-- counted over all its lines, and a quantity that is not a number counts as
+-- more: the app sends neither, a request made by hand could. Once she has
+-- approved it, `_po_refusal` keeps every item as it is.
 create or replace function _locked_order_refusal(p_role text, p_old docs, p_new jsonb) returns text
 language plpgsql stable as $$
 declare
@@ -668,13 +677,12 @@ declare
   names text;
   n int;
 begin
-  if p_role <> 'promoter' or p_new->>'status' is not distinct from 'draft'
+  if p_role <> 'promoter' or p_new->>'status' is distinct from 'submitted'
      or jsonb_typeof(p_new->'lines') is distinct from 'array' then
     return null;
   end if;
   -- Sent for the first time, or again after a refusal, it is a new ask.
-  if p_old.id is not null and not p_old.deleted
-     and (p_new->>'status' is distinct from 'submitted' or p_old.doc->>'status' = 'submitted')
+  if p_old.id is not null and not p_old.deleted and p_old.doc->>'status' = 'submitted'
      and jsonb_typeof(p_old.doc->'lines') = 'array' then
     had := p_old.doc->'lines';
   end if;

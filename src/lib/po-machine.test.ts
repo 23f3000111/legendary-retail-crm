@@ -14,7 +14,7 @@ import {
   STATUS_CHAIN,
   TRANSITIONS,
 } from './po-machine'
-import { PO_STATUSES, type PurchaseOrder } from '../data/types'
+import { PO_STATUSES, type PoLine, type PurchaseOrder } from '../data/types'
 import type { Role } from '../data/people'
 
 const order = (overrides: Partial<PurchaseOrder> = {}): PurchaseOrder => ({
@@ -189,7 +189,7 @@ describe('what the server lets an order become (20 October)', () => {
   // The app moves an order along the chain; the server holds it to the same
   // chain, so an order cannot be approved by its own store, or turned back
   // into a draft and deleted, by any other route.
-  const was = (status: PurchaseOrder['status']) => ({ status })
+  const was = (status: PurchaseOrder['status']) => order({ status })
 
   it('lets a new order start as a draft, or be sent straight away', () => {
     expect(poWriteRefusal('promoter', undefined, was('draft'))).toBeNull()
@@ -224,6 +224,72 @@ describe('what the server lets an order become (20 October)', () => {
   it('lets a change that keeps the status through: an edit, or Finance’s clearance', () => {
     expect(poWriteRefusal('promoter', was('submitted'), was('submitted'))).toBeNull()
     expect(poWriteRefusal('finance', was('approved'), was('approved'))).toBeNull()
+  })
+})
+
+// 24 December: the app never lets a store change an order Kelly has approved.
+// The server holds to that too, however the request was made.
+describe('the items of an order Kelly has approved', () => {
+  const PAST = ['approved', 'accounts_cleared', 'packed', 'in_transit', 'received'] as const
+  const orchid: PoLine = { skuId: 'orchid-retail', qtyRequested: 24, qtyApproved: 18, qtyShipped: 12 }
+  const violet: PoLine = { skuId: 'violet-retail', qtyRequested: 12, qtyApproved: 12, qtyShipped: 12 }
+  const at = (status: PurchaseOrder['status'], lines: PoLine[] = [orchid, violet]) => order({ status, lines })
+  const changed: Record<string, PoLine[]> = {
+    'more asked for': [{ ...orchid, qtyRequested: 48 }, violet],
+    'more approved': [{ ...orchid, qtyApproved: 24 }, violet],
+    'more sent': [{ ...orchid, qtyShipped: 24 }, violet],
+    'less sent': [{ ...orchid, qtyShipped: 0 }, violet],
+    'another product': [{ ...orchid, skuId: 'wish-2-retail' }, violet],
+    'a product added': [orchid, violet, { ...orchid, skuId: 'wish-2-retail' }],
+    'a product twice': [orchid, orchid, violet],
+    'a product taken off': [orchid],
+    'nothing left': [],
+  }
+
+  it('are not the store’s to change, however far the order has gone', () => {
+    for (const status of PAST) {
+      for (const [what, lines] of Object.entries(changed)) {
+        expect(poWriteRefusal('promoter', at(status), at(status, lines)), `${what}, ${status}`).toMatch(
+          /^Kelly has approved this order/,
+        )
+      }
+    }
+  })
+
+  it('nor as it receives them', () => {
+    for (const [what, lines] of Object.entries(changed)) {
+      expect(poWriteRefusal('promoter', at('in_transit'), at('received', lines)), what).toMatch(
+        /^Kelly has approved this order/,
+      )
+    }
+  })
+
+  it('are received as the warehouse sent them', () => {
+    expect(poWriteRefusal('promoter', at('in_transit'), at('received'))).toBeNull()
+    // Read back from the server, with its fields in another order.
+    const { skuId, qtyRequested, qtyApproved, qtyShipped } = orchid
+    const back = { qtyShipped, qtyApproved, qtyRequested, skuId }
+    expect(poWriteRefusal('promoter', at('in_transit'), at('received', [back, violet]))).toBeNull()
+    // Confirmed on two phones: the second says the same again.
+    expect(poWriteRefusal('promoter', at('received'), at('received'))).toBeNull()
+  })
+
+  it('are Kelly’s to trim and the warehouse’s to pack short, as before', () => {
+    const asked = [{ ...orchid, qtyApproved: null, qtyShipped: null }]
+    const approved = [{ ...orchid, qtyShipped: null }]
+    expect(poWriteRefusal('ops', at('submitted', asked), at('approved', approved))).toBeNull()
+    expect(poWriteRefusal('warehouse', at('approved', approved), at('packed', [orchid]))).toBeNull()
+    expect(poWriteRefusal('warehouse', at('packed'), at('in_transit'))).toBeNull()
+    expect(poWriteRefusal('finance', at('packed'), at('packed'))).toBeNull()
+  })
+
+  it('are the store’s to change until then, and again after a no', () => {
+    const more = [{ ...orchid, qtyRequested: 48 }]
+    for (const status of ['draft', 'submitted'] as const) {
+      expect(poWriteRefusal('promoter', at(status), at(status, more)), status).toBeNull()
+    }
+    expect(poWriteRefusal('promoter', at('draft'), at('submitted', more))).toBeNull()
+    expect(poWriteRefusal('promoter', at('rejected'), at('submitted', more))).toBeNull()
   })
 })
 

@@ -3,7 +3,7 @@ import { useData } from './useData'
 import { settle, signInAs, startFixture, written } from './testing'
 import { availableTransitions, isOpen, seenBy } from '../lib/po-machine'
 import type { LocalBackend } from '../api/local'
-import type { PurchaseOrder } from '../data/types'
+import type { PoStatus, PurchaseOrder } from '../data/types'
 
 /**
  * Client, 20 October: a promoter can make an order whenever it is needed, not
@@ -122,5 +122,114 @@ describe('a draft order', () => {
     expect(put({ ...draft('PO-TEST-B'), status: 'draft' }).error).toMatch(/cannot move/)
     expect(put({ ...draft('PO-TEST-B'), status: 'approved' }).error).toMatch(/cannot move/)
     expect(lb.removeSync(token, 'po', ['PO-TEST-B']).ok).toBe(false)
+  })
+})
+
+// 24 December: a store cannot change an order Kelly has approved, whatever it
+// sends — and can always receive one, as the warehouse sent it.
+describe('an order on its way back to the store', () => {
+  const ID = 'PO-TEST-WAY'
+  const DESKS = {
+    promoter: ['teokoknian', 'Teo Kok Nian', 'klia-t2'],
+    ops: ['kelly', 'Kelly Tew'],
+    warehouse: ['an', 'Xi An'],
+    finance: ['siew-fang', 'Siew Fang'],
+  } as const
+  type Desk = keyof typeof DESKS
+  const at = (desk: Desk) => signInAs(lb, DESKS[desk][0], DESKS[desk][2])
+  const filed = () => lb.allDocs().find((d) => d.kind === 'po' && d.id === ID)?.doc as PurchaseOrder
+
+  /** One move, by the desk signed in, through the app; then what the server says to it. */
+  const move = async (desk: Desk, to: PoStatus, extra: Record<string, Record<string, number>> = {}) => {
+    const r = useData.getState().transitionPo({ poId: ID, to, actor: DESKS[desk][1], role: desk, ...extra })
+    expect(r, `${desk} ${to}`).toEqual({ ok: true })
+    await settle()
+    expect(filed().status).toBe(to)
+  }
+  const clear = async () => {
+    at('finance')
+    expect(useData.getState().clearAccounts({ poId: ID, actor: 'Siew Fang', role: 'finance' }).ok).toBe(true)
+    await settle()
+  }
+
+  /** 24 Orchid and 12 Violet asked for; 18 Orchid approved, 10 packed. */
+  const AS_PACKED = [
+    { skuId: 'violet-retail', qtyRequested: 12, qtyApproved: 12, qtyShipped: 12 },
+    { skuId: 'orchid-retail', qtyRequested: 24, qtyApproved: 18, qtyShipped: 10 },
+  ]
+  const sendOut = async () => {
+    useData.getState().createPurchaseOrder({ ...draft(ID), status: 'submitted' })
+    await settle()
+    at('ops')
+    await move('ops', 'approved', { approvedQty: { 'orchid-retail': 18, 'violet-retail': 12 } })
+    at('warehouse')
+    await move('warehouse', 'packed', { packedQty: { 'orchid-retail': 10, 'violet-retail': 12 } })
+    await move('warehouse', 'in_transit')
+  }
+
+  it('is received as the warehouse packed it, though Kelly trimmed it and it was packed short', async () => {
+    await sendOut()
+    at('promoter')
+    const errors = useData.getState().errorSeq
+    await move('promoter', 'received')
+    expect(filed().lines).toEqual(AS_PACKED)
+    expect(useData.getState().errorSeq).toBe(errors)
+  })
+
+  it('is received the same after Finance clears it, before the store’s phone has heard', async () => {
+    await sendOut()
+    at('promoter')
+    // Finance clears it on another device; this phone still has it as it was.
+    const token = lb.openSessionForTests('siew-fang')
+    const cleared = { ...filed(), financeClearedBy: 'Siew Fang', financeClearedAt: '2026-10-19T03:00:00.000Z' }
+    expect(lb.putSync(token, [{ kind: 'po', id: ID, locationId: 'klia-t2', doc: cleared }]).ok).toBe(true)
+    await move('promoter', 'received')
+    expect(filed().lines).toEqual(AS_PACKED)
+  })
+
+  it('is received the same after Finance clears it, once the phone has', async () => {
+    await sendOut()
+    await clear()
+    at('promoter')
+    await move('promoter', 'received')
+    expect(filed()).toMatchObject({ lines: AS_PACKED, financeClearedBy: 'Siew Fang' })
+  })
+
+  it('is received by Kelly for the store, or by both', async () => {
+    await sendOut()
+    at('promoter')
+    const phone = useData.getState().purchaseOrders.find((p) => p.id === ID)!
+    at('ops')
+    await move('ops', 'received')
+    expect(filed().lines).toEqual(AS_PACKED)
+    // The store confirms too, on a phone that still has it on its way.
+    const token = lb.openSessionForTests('teokoknian', 'klia-t2')
+    const again = lb.putSync(token, [{ kind: 'po', id: ID, locationId: 'klia-t2', doc: { ...phone, status: 'received' } }])
+    expect(again).toEqual({ ok: true })
+  })
+
+  it('keeps its items through any request made by hand, at every step', async () => {
+    const token = () => lb.openSessionForTests('teokoknian', 'klia-t2')
+    const tamper = (to: PoStatus) => {
+      const before = filed()
+      const more = before.lines.map((l) => ({ ...l, qtyRequested: 99, qtyApproved: 99, qtyShipped: 99 }))
+      const r = lb.putSync(token(), [{ kind: 'po', id: ID, locationId: 'klia-t2', doc: { ...before, status: to, lines: more } }])
+      expect(r.error, `${before.status} to ${to}`).toMatch(/^Kelly has approved this order/)
+      expect(filed()).toEqual(before)
+    }
+    useData.getState().createPurchaseOrder({ ...draft(ID), status: 'submitted' })
+    await settle()
+    at('ops')
+    await move('ops', 'approved')
+    tamper('approved')
+    at('warehouse')
+    await move('warehouse', 'packed')
+    tamper('packed')
+    await move('warehouse', 'in_transit')
+    tamper('in_transit')
+    tamper('received')
+    at('promoter')
+    await move('promoter', 'received')
+    tamper('received')
   })
 })
