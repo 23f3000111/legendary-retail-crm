@@ -11,6 +11,7 @@ import { ProductEditor } from '../../components/ProductEditor'
 import { ArrangeRange } from '../../components/ArrangeRange'
 import { PriceSheet } from '../../components/PriceSheet'
 import { TakeOffProduct } from '../../components/TakeOffProduct'
+import { LockButton, LockedBadge } from '../../components/ProductLock'
 import { ProgressBar } from '../../components/ui/Progress'
 import { useToasts } from '../../components/ui/Toast'
 import { useData } from '../../store/useData'
@@ -47,6 +48,9 @@ const STATUS: Record<StockRow['status'], { label: string; tone: 'good' | 'warn' 
  * the same records. Finance has no part in it. The export is a breakdown like
  * Finance's reports: store by store, a subtotal under each and a grand total,
  * as a CSV or a PDF. A store exports only its own shelf.
+ *
+ * **24 December.** A line head office has locked says so to everyone, in
+ * place of a quantity to ask for, and the same three lock and unlock it here.
  */
 export function StockPage() {
   const data = useData()
@@ -164,7 +168,9 @@ export function StockPage() {
       align: 'right',
       width: '92px',
       render: (r) =>
-        r.suggested > 0 ? (
+        skuById(r.skuId)?.lock ? (
+          <LockedBadge />
+        ) : r.suggested > 0 ? (
           <span className="readout text-[13px] text-primary">+{num(r.suggested)}</span>
         ) : (
           <span className="text-ink-3">—</span>
@@ -177,12 +183,13 @@ export function StockPage() {
             key: 'actions',
             header: '',
             align: 'right' as const,
-            width: '84px',
+            width: '120px',
             render: (r: StockRow) => {
               const sku = skuById(r.skuId)
               if (!sku) return null
               return (
                 <div className="flex justify-end gap-0.5">
+                  <LockButton sku={sku} />
                   <IconButton
                     name="pencil"
                     label={`Change ${sku.label}: prices, reorder level, case size`}

@@ -81,7 +81,8 @@ export function NewOrder() {
           : []),
       ],
     }
-    createPurchaseOrder(po)
+    const result = createPurchaseOrder(po)
+    if (!result.ok) return setError(result.error ?? 'That order could not be made.')
     push(status === 'draft' ? `${po.id} saved as a draft` : `${po.id} sent to Kelly`, 'good')
     navigate(`/orders/${po.id}`)
   }

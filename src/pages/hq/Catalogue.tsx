@@ -5,6 +5,7 @@ import { Modal } from '../../components/ui/Modal'
 import { useToasts } from '../../components/ui/Toast'
 import { ProductEditor } from '../../components/ProductEditor'
 import { ArrangeRange } from '../../components/ArrangeRange'
+import { LockButton, LockedBadge, useProductLock } from '../../components/ProductLock'
 import { useData } from '../../store/useData'
 import { Badge } from '../../components/ui/Badge'
 import { StatTile } from '../../components/ui/StatTile'
@@ -22,6 +23,7 @@ import {
 } from '../../data/products'
 import { downloadCsv } from '../../lib/exportCsv'
 import { num, rm } from '../../lib/format'
+import { formatTimestamp } from '../../lib/dates'
 
 /**
  * The product list.
@@ -36,6 +38,10 @@ import { num, rm } from '../../lib/format'
  *
  * The lines are listed in the range's own order, the order every page uses
  * (Revision 10), and the same three can arrange it (16 November).
+ *
+ * The same three lock a line head office has no stock of, so no store can
+ * order it until they unlock it (24 December). The stores go on selling and
+ * counting what they have.
  */
 export function Catalogue() {
   // Re-read whenever the records change: the range is rebuilt from them.
@@ -51,6 +57,8 @@ export function Catalogue() {
 
   const onRange = skus.filter((s) => !s.removed)
   const takenOff = skus.filter((s) => s.removed)
+  const locked = onRange.filter((s) => s.lock)
+  const toggleLock = useProductLock()
   const sellableCount = onRange.filter((s) => s.sellable).length
 
   const columns: Column<Sku>[] = [
@@ -59,7 +67,10 @@ export function Catalogue() {
       header: 'Product',
       render: (s) => (
         <>
-          <p className="text-[13px] leading-tight text-ink">{productById(s.productId)?.name}</p>
+          <p className="flex flex-wrap items-center gap-2 text-[13px] leading-tight text-ink">
+            {productById(s.productId)?.name}
+            {s.lock && <LockedBadge />}
+          </p>
           <p className="readout text-[10.5px] text-ink-3">{s.code}</p>
         </>
       ),
@@ -129,9 +140,10 @@ export function Catalogue() {
             key: 'actions',
             header: '',
             align: 'right' as const,
-            width: '96px',
+            width: '132px',
             render: (s: Sku) => (
               <div className="flex justify-end gap-0.5">
+                <LockButton sku={s} />
                 <IconButton name="pencil" label={`Change ${s.label}`} onClick={() => setEditing(s)} />
                 <IconButton name="x" label={`Take ${s.label} off the range`} onClick={() => setTakingOff(s)} />
               </div>
@@ -156,6 +168,7 @@ export function Catalogue() {
         'Can go FOC',
         'Reorder at',
         'Case size',
+        'Locked',
       ],
       onRange.map((s) => [
         productById(s.productId)?.name ?? s.productId,
@@ -169,6 +182,7 @@ export function Catalogue() {
         s.canGoFree ? 'Yes' : '',
         s.reorderPoint,
         s.caseSize,
+        s.lock ? 'Yes' : '',
       ]),
     )
 
@@ -208,7 +222,8 @@ export function Catalogue() {
           Every line carries a promotion and a retail price; everything at RM 188 can also go at RM 198,
           Promotion 2. Which price a location's revenue is counted on comes from the store list — BSAS
           and Sasa are on the retail price, everywhere else is on the promotion price.
-          {keeps && ' Change a line with the pencil, or take it off the range with the cross.'}
+          {keeps &&
+            ' Change a line with the pencil, or take it off the range with the cross. The padlock stops every store ordering it while there is no stock; they can still sell what they have.'}
         </p>
       </div>
 
@@ -237,6 +252,38 @@ export function Catalogue() {
           icon="grid"
         />
       </div>
+
+      {locked.length > 0 && (
+        <Panel>
+          <PanelHeader
+            eyebrow="Locked"
+            title={`${locked.length} ${locked.length === 1 ? 'line' : 'lines'} no store can order`}
+            meta="Out of stock at head office. The stores can still sell and count what they have."
+          />
+          <Rule />
+          <PanelBody className="space-y-2">
+            {locked.map((s) => (
+              <div
+                key={s.id}
+                className="flex flex-wrap items-center gap-3 rounded-xl border border-warn/35 bg-warn/5 px-3.5 py-2.5"
+              >
+                <Icon name="lock" className="h-4 w-4 shrink-0 text-warn" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] text-ink">{s.label}</p>
+                  <p className="text-[11px] text-ink-3">
+                    Locked by {s.lock!.by} · {formatTimestamp(s.lock!.at)}
+                  </p>
+                </div>
+                {keeps && (
+                  <Button size="sm" variant="secondary" onClick={() => toggleLock(s)}>
+                    Unlock
+                  </Button>
+                )}
+              </div>
+            ))}
+          </PanelBody>
+        </Panel>
+      )}
 
       {arranging ? (
         <ArrangeRange onDone={() => setArranging(false)} />

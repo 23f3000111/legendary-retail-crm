@@ -100,7 +100,7 @@ export function OrderEditor({
       }
     >
       <div className="space-y-3">
-        <OrderLines rows={rows} onChange={setRows} />
+        <OrderLines rows={rows} onChange={setRows} holdLocked={!forApprover} />
 
         <button
           onClick={() => setUrgent((u) => !u)}

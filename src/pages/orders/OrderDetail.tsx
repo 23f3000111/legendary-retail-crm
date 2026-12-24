@@ -383,6 +383,9 @@ export function OrderDetail() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] text-ink">{skuById(l.skuId)?.label}</p>
                   <p className="text-[11px] text-ink-3">
+                    {pending?.to === 'approved' && skuById(l.skuId)?.lock && (
+                      <span className="font-semibold text-warn">locked · </span>
+                    )}
                     requested {num(l.qtyRequested)}
                     {pending?.to === 'packed' && l.qtyApproved !== null ? ` · approved ${num(l.qtyApproved)}` : ''}
                     {pending?.to === 'approved' && seesStock && onHand

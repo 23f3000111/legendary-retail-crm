@@ -624,6 +624,16 @@ function ClosingForm({
       )
     }
   }
+  // Locked while the order was being put together (24 December). Said here, so
+  // the day is never filed with its order refused behind it.
+  if (mode === 'new' && raisePo) {
+    const locked = orderRows.filter((skuId) => skuById(skuId)?.lock).map((skuId) => skuById(skuId)!.label)
+    if (locked.length) {
+      problems.push(
+        `${locked.join(', ')} ${locked.length === 1 ? 'is' : 'are'} locked by head office: there is no stock to send. Take ${locked.length === 1 ? 'it' : 'them'} off the order with the cross.`,
+      )
+    }
+  }
   if (mode !== 'new' && changes.length === 0) {
     problems.push('Nothing has been changed yet — change the figure that is wrong, then save.')
   }
@@ -695,7 +705,11 @@ function ClosingForm({
           },
         ],
       }
-      createPurchaseOrder(po)
+      const asked = createPurchaseOrder(po)
+      if (!asked.ok) {
+        push(`Day closed, but the order was not sent. ${asked.error ?? ''}`, 'critical')
+        return navigate('/orders/new')
+      }
       push(`Day closed and ${po.id} sent to Kelly`, 'good')
       navigate(`/orders/${po.id}`)
       return

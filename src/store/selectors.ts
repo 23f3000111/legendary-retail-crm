@@ -319,6 +319,12 @@ export interface OriginSlice {
   units: number
   revenue: number
   share: number
+  /**
+   * On "Other" alone: the countries folded into it, most customers first, for
+   * the ribbon to open (24 December: "let them click on 'others' button and
+   * show what are the countries").
+   */
+  others?: OriginSlice[]
 }
 
 /** A nationality's figures as they are counted up: its customers by basket. */
@@ -368,6 +374,7 @@ export const originSlicesFrom = (tally: Map<string, OriginTally>, top = 6): Orig
         ),
         name: 'Other',
         flag: '🌍',
+        others: tail.map(([code, v]) => slice(code, v.baskets.size, v.units, v.revenue)),
       })
     }
   }
@@ -878,11 +885,11 @@ export const selectStock = (data: CrmData, locationId: string, asOf?: DateStr): 
   // on the shelf, so it is not asked for again (25 November).
   const arrived = asOf ? new Map<string, number>() : selectArrivalsForClosing(data, locationId, addDays(data.today, 1))
 
-  const soldOf = (skuId: string) =>
-    recent.reduce(
-      (a, c) => a + c.lines.filter((l) => l.skuId === skuId).reduce((s, l) => s + l.qty, 0),
-      0,
-    )
+  // A vial's by its count, as on its pop-up (24 December). Only this store's
+  // records are passed on: every closing here looks through them.
+  const own = { closings: history, purchaseOrders: data.purchaseOrders.filter((p) => p.locationId === locationId) }
+  const sold = new Map<string, number>()
+  for (const c of recent) for (const [skuId, qty] of soldOnDay(own, c)) sold.set(skuId, (sold.get(skuId) ?? 0) + qty)
 
   // Testers and vials are ordered but never counted on a shelf, so they are
   // not part of stock on hand.
@@ -893,7 +900,7 @@ export const selectStock = (data: CrmData, locationId: string, asOf?: DateStr): 
   return countedSkus.map((s) => {
     const counted = workedOut || Boolean(shelf?.counts.has(s.id))
     const onHand = shelf?.counts.get(s.id) ?? 0
-    const velocity = soldOf(s.id) / periods
+    const velocity = (sold.get(s.id) ?? 0) / periods
     const daysCover = velocity > 0 ? onHand / velocity : null
     const status: StockRow['status'] = !counted
       ? 'ok'
@@ -949,6 +956,10 @@ export interface StockMovement {
  * Note what "received" means here: the client's stock stops being theirs once
  * it leaves the warehouse (Q35), so an arrival is a movement onto the shop's
  * shelf, not a purchase. Nothing on this screen is ever valued.
+ *
+ * A vial's Sold is what its count says went, where that is more than was rung
+ * up (24 December), so its list reads as a bottle's does and adds up to the
+ * Deducted column.
  */
 export const selectSkuMovements = (
   data: CrmData,
@@ -962,7 +973,7 @@ export const selectSkuMovements = (
   for (const c of data.closings) {
     if (c.locationId !== locationId || c.period < since) continue
 
-    const sold = c.lines.filter((l) => l.skuId === skuId).reduce((a, l) => a + l.qty, 0)
+    const sold = soldOnDay(data, c).get(skuId) ?? 0
     if (sold > 0) out.push({ date: c.period, change: -sold, kind: 'sold' })
 
     for (const w of c.writeOffs) {
@@ -1082,11 +1093,12 @@ export const selectPricesAt = (data: CrmData, locationId: string): ((skuId: stri
 /**
  * Lines the closing flow pre-fills on its top-up step. Reorder points are the
  * client's own numbers for now; after a few months of real data these become
- * suggestions from sales velocity (Q37).
+ * suggestions from sales velocity (Q37). A line head office has locked is left
+ * off: there is no stock to send (24 December).
  */
 export const selectSuggestedPoLines = (data: CrmData, locationId: string) =>
   selectStock(data, locationId)
-    .filter((r) => r.status !== 'ok' && r.suggested > 0)
+    .filter((r) => r.status !== 'ok' && r.suggested > 0 && !skuById(r.skuId)?.lock)
     .map((r) => ({
       skuId: r.skuId,
       qtyRequested: r.suggested,
@@ -1882,6 +1894,7 @@ export const foldOrigins = (slices: OriginSlice[], top = 6): OriginSlice[] => {
       units: sum('units'),
       revenue: Math.round(sum('revenue') * 100) / 100,
       share: sum('share'),
+      others: tail,
     },
   ]
 }
@@ -2376,11 +2389,7 @@ const filedRows = (
   const shelf = selectShelfAtClose(data, closing)
   return storeDayRows(
     lines,
-    offTheShelf(
-      [...closing.lines, ...closing.writeOffs],
-      shelf && !shelf.workedOut ? closing.stockCount : null,
-      selectArrivalsForClosing(data, closing.locationId, closing.period, closing.submittedAt),
-    ),
+    offOnDay(data, closing),
     shelf?.counts ?? null,
     basisOf(closing.locationId),
   )
@@ -2416,6 +2425,27 @@ export const offTheShelf = (
     }))
     .filter((l) => l.qty > 0)
   return more.length ? [...recorded, ...more] : recorded
+}
+
+/** What a filed day took off the shelf. A count of nothing is no count, so it says nothing of the vials. */
+const offOnDay = (data: Pick<CrmData, 'closings' | 'purchaseOrders'>, closing: Closing): { skuId: string; qty: number }[] =>
+  offTheShelf(
+    [...closing.lines, ...closing.writeOffs],
+    closing.stockCount.length > 0 && !countOfNothing(closing) ? closing.stockCount : null,
+    selectArrivalsForClosing(data, closing.locationId, closing.period, closing.submittedAt),
+  )
+
+/**
+ * What a filed day sold of each line: all it took off the shelf but what was
+ * written off. For a bottle, what was rung up. For a vial, given away and
+ * often not rung up, what its count says went (24 December, the client's
+ * Revision #11: "let the vials have same mechanism as the full size perfume").
+ */
+const soldOnDay = (data: Pick<CrmData, 'closings' | 'purchaseOrders'>, closing: Closing): Map<string, number> => {
+  const out = new Map<string, number>()
+  for (const l of offOnDay(data, closing)) out.set(l.skuId, (out.get(l.skuId) ?? 0) + l.qty)
+  for (const w of closing.writeOffs) out.set(w.skuId, (out.get(w.skuId) ?? 0) - w.qty)
+  return out
 }
 
 // ── Dealers and consignment, month by month ─────────────────────────────────

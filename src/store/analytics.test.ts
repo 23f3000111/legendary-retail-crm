@@ -8,6 +8,7 @@ import {
   selectChannelTotals,
   selectPartnerPeriod,
   selectCountryTotals,
+  selectOriginMix,
   selectDailySales,
   selectDailySeries,
   selectPeriodTotals,
@@ -123,6 +124,17 @@ describe('a period on Analytics', () => {
     expect(ribbon[6]).toMatchObject({ countryCode: 'OTHER', customers: 2, units: 2 })
     expect(ribbon.reduce((a, s) => a + s.customers, 0)).toBe(all.reduce((a, s) => a + s.customers, 0))
     expect(foldOrigins(all.slice(0, 3), 6)).toHaveLength(3)
+  })
+
+  // The client's Revision #11, 24 December: "Let them click on 'others' button
+  // and show what are the countries".
+  it('keeps the countries inside Other, for the ribbon to open', () => {
+    const all = selectCountryTotals(data, week)
+    expect(foldOrigins(all, 6)[6].others).toEqual(all.slice(6))
+    expect(selectOriginMix(data, week, 6).find((s) => s.countryCode === 'OTHER')?.others?.map((s) => s.name)).toEqual(
+      selectOriginMix(data, week, 99).slice(6).map((s) => s.name),
+    )
+    expect(foldOrigins(all, 6).slice(0, 6).every((s) => s.others === undefined)).toBe(true)
   })
 
   it('splits the period by channel', () => {

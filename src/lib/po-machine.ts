@@ -140,6 +140,45 @@ export const poWriteRefusal = (
   }.`
 }
 
+/** What an order asks for of each product, over all its lines; endless where a quantity is no quantity. */
+const askedOf = (lines: PurchaseOrder['lines']): Map<string, number> => {
+  const out = new Map<string, number>()
+  for (const { skuId, qtyRequested: q } of lines) {
+    out.set(skuId, (out.get(skuId) ?? 0) + (typeof q === 'number' && q >= 0 ? q : Infinity))
+  }
+  return out
+}
+
+/**
+ * Whether a store may send this order, given what head office has locked
+ * (24 December: "to prevent promoters from placing orders for those sku").
+ * `lockedName` gives a locked line's name, and nothing for any other. The
+ * twin of `_locked_order_refusal` in `0001_init.sql`; keep the two in step.
+ *
+ * Only what a store sends is held to it: a draft may keep a locked line until
+ * it is sent, and Kelly and Davy decide for themselves. A product already on
+ * the order when it was locked may stay or go down, never up, however far the
+ * order has gone. It is counted over all its lines, and a quantity that is not
+ * a number counts as more: the app sends neither, a request made by hand could.
+ */
+export const lockedOrderRefusal = (
+  role: Role,
+  before: Pick<PurchaseOrder, 'status' | 'lines'> | undefined,
+  after: Pick<PurchaseOrder, 'status' | 'lines'>,
+  lockedName: (skuId: string) => string | undefined,
+): string | null => {
+  if (role !== 'promoter' || after.status === 'draft') return null
+  // Sent for the first time, or again after a refusal, it is a new ask.
+  const sentNow = after.status === 'submitted' && before?.status !== 'submitted'
+  const had = askedOf(before && !sentNow ? before.lines : [])
+  const names = [...askedOf(after.lines)]
+    .filter(([skuId, qty]) => !(qty <= (had.get(skuId) ?? -1)))
+    .flatMap(([skuId]) => lockedName(skuId) ?? [])
+  if (names.length === 0) return null
+  const one = names.length === 1
+  return `${names.join(', ')} ${one ? 'is' : 'are'} locked by head office: there is no stock to send. Take ${one ? 'it' : 'them'} off the order.`
+}
+
 /** The moves this role may make on this order, for rendering action buttons. */
 export const availableTransitions = (po: PurchaseOrder, role: Role): Transition[] =>
   TRANSITIONS[po.status].filter((t) => t.by.includes(role))

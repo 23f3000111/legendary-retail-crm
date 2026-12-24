@@ -101,6 +101,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   'product.changed': 'Product changed',
   'product.removed': 'Product taken off',
   'product.restored': 'Product put back',
+  'product.locked': 'Product locked: stores cannot order it',
+  'product.unlocked': 'Product unlocked',
   'target.set': 'Target set',
   'target.changed': 'Target changed',
   'alert.read': 'Alert read',

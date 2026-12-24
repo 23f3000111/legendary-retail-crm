@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useData } from '../store/useData'
 import { basisOf } from '../data/locations'
 import { selectPricesAt, selectSkuMovements, type StockRow } from '../store/selectors'
-import { skuById, TIER_LABEL } from '../data/products'
+import { isFoc, skuById, TIER_LABEL } from '../data/products'
 import { formatDate } from '../lib/dates'
 import { num, rm } from '../lib/format'
 
@@ -35,7 +35,7 @@ export function StockItemDetail({
   const basis = basisOf(locationId)
 
   const inTotal = moves.filter((m) => m.change > 0).reduce((a, m) => a + m.change, 0)
-  const outTotal = -moves.filter((m) => m.change < 0).reduce((a, m) => a + m.change, 0)
+  const outTotal = moves.filter((m) => m.change < 0).reduce((a, m) => a - m.change, 0)
   const sku = skuById(skuId)
 
   return (
@@ -47,7 +47,7 @@ export function StockItemDetail({
         </div>
         <div className="rounded-xl border border-line bg-surface-2 px-3 py-2.5">
           <p className="eyebrow mb-1">Went out</p>
-          <p className="readout text-[17px] font-semibold text-critical">−{num(outTotal)}</p>
+          <p className="readout text-[17px] font-semibold text-critical">{outTotal ? `−${num(outTotal)}` : '0'}</p>
         </div>
         <div className="rounded-xl border border-line bg-surface-2 px-3 py-2.5">
           <p className="eyebrow mb-1">On hand</p>
@@ -86,13 +86,22 @@ export function StockItemDetail({
             {prices[0]?.tier !== 'foc' && ' each'}
           </span>
         )}
-        {row.suggested > 0 && (
-          <span className="text-primary">Suggest asking for {num(row.suggested)}</span>
+        {sku?.lock ? (
+          <span className="font-medium text-warn">Locked by head office: no stock to send, so it cannot be ordered</span>
+        ) : (
+          row.suggested > 0 && <span className="text-primary">Suggest asking for {num(row.suggested)}</span>
         )}
       </div>
 
       <div>
         <p className="eyebrow mb-2">Last 30 days</p>
+        {/* 24 December: a vial shows what went each day, as a bottle does. */}
+        {isFoc(sku) && moves.length > 0 && (
+          <p className="mb-2 text-[12px] leading-snug text-ink-3">
+            Vials are given free and not always rung up, so Sold is what the nightly count says left the shelf, or what
+            was rung up where that is more.
+          </p>
+        )}
         {moves.length === 0 ? (
           <p className="py-6 text-center text-[12.5px] text-ink-3">
             Nothing has moved in the last 30 days.

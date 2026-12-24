@@ -128,6 +128,19 @@ export interface Sku {
   removed?: boolean
   /** Added by head office in the app, rather than one of the client's original lists. */
   added?: boolean
+  /** Out of stock at head office: no store may order it until it is unlocked (24 December). */
+  lock?: ProductLock
+}
+
+/**
+ * A line no store may order (client, 24 December: "When some SKU no stock, me
+ * Davy and Kelly can lock the SKU, to prevent promoters from placing orders
+ * for those sku"). What a store already has it still sells and counts.
+ */
+export interface ProductLock {
+  /** Who locked it, and when. */
+  by: string
+  at: string
 }
 
 const BUILT_IN_PRODUCTS: Product[] = [
@@ -599,6 +612,7 @@ export interface CatalogueEntry {
   reorderPoint: number
   caseSize: number
   removed?: boolean
+  lock?: ProductLock
   /** Stamped by the server: whoever was signed in, and when. */
   changedBy?: string
   changedAt?: string
@@ -629,6 +643,8 @@ const withEntry = (sku: Sku, e: CatalogueEntry): Sku => {
   }
   delete next.promotion2MYR
   delete next.canGoFree
+  delete next.lock
+  if (e.lock) next.lock = e.lock
   if (e.promotion2MYR) next.promotion2MYR = e.promotion2MYR
   if (e.canGoFree) next.canGoFree = true
   return next
@@ -745,6 +761,7 @@ export const entryOf = (sku: Sku): CatalogueEntry => {
     reorderPoint: sku.reorderPoint,
     caseSize: sku.caseSize,
     ...(sku.removed ? { removed: true } : {}),
+    ...(sku.lock ? { lock: sku.lock } : {}),
   }
 }
 

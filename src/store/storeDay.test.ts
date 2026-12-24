@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { filedDayRows, offTheShelf, partnersIn, selectPartnerMonths, selectStoreDay, storeDayRows } from './selectors'
+import {
+  filedDayRows,
+  offTheShelf,
+  partnersIn,
+  selectPartnerMonths,
+  selectSkuMovements,
+  selectStock,
+  selectStoreDay,
+  storeDayRows,
+} from './selectors'
 import { applyCatalogue, countedSkus } from '../data/products'
 import type { Closing, CrmData, PurchaseOrder, SaleLine } from '../data/types'
 
@@ -285,5 +294,88 @@ describe('a day filed with every product at 0', () => {
     expect(row(d, 'man-retail')).toMatchObject({ deducted: 2, onHand: 0 })
     expect(filedDayRows({ ...data, closings: [zeroed], purchaseOrders: [delivered] }, zeroed)).toEqual(d.rows)
     expect(selectStoreDay(data, 'bsas', filedDay)).toMatchObject({ countOfNothing: false, workedOut: false })
+  })
+})
+
+// The client's Revision #11, 24 December, Finance's store page: "the full size
+// perfume shows how many sold, how many counted on shelf, but vials only show
+// counted on shelf ... let the vials have same mechanism as the full size
+// perfume, show all the details".
+describe('what a vial’s pop-up shows', () => {
+  const day = (period: string, counts: Record<string, [number, number]>, lines: SaleLine[] = [], writeOffs: Closing['writeOffs'] = []): Closing => ({
+    ...closing,
+    id: `bsas-${period}`,
+    period,
+    submittedAt: `${period}T22:05:00+08:00`,
+    lines,
+    writeOffs,
+    stockCount: Object.entries(counts).map(([skuId, [opening, counted]]) => ({ skuId, opening, counted })),
+  })
+  const closings = [
+    // Down 12, none rung up.
+    day('2026-10-31', { 'orchid-vial': [150, 138], 'orchid-retail': [30, 28] }),
+    // 24 came in, 9 went.
+    day('2026-11-01', { 'orchid-vial': [138, 153], 'orchid-retail': [28, 20] }, [sale('orchid-retail', 2, 188, 'a', 'CN')]),
+    // Down 6: 2 rung up, 1 damaged, so 5 went to customers.
+    day(
+      '2026-11-02',
+      { 'orchid-vial': [153, 147], 'orchid-retail': [20, 20] },
+      [sale('orchid-vial', 2, 0, 'b', 'CN', 'foc')],
+      [{ skuId: 'orchid-vial', qty: 1, reason: 'damaged' }],
+    ),
+  ]
+  const delivered: PurchaseOrder = {
+    id: 'PO-261101-VIAL',
+    locationId: 'bsas',
+    createdBy: 'x',
+    createdAt: '2026-10-30T03:00:00.000Z',
+    priority: 'standard',
+    notes: '',
+    status: 'received',
+    lines: [{ skuId: 'orchid-vial', qtyRequested: 24, qtyApproved: 24, qtyShipped: 24 }],
+    events: [{ status: 'received', actor: 'x', role: 'promoter', at: '2026-11-01T05:00:00.000Z' }],
+  }
+  const d: CrmData = { ...data, closings, purchaseOrders: [delivered] }
+
+  it('lists what went each day beside its count, as a bottle’s does', () => {
+    expect(selectSkuMovements(d, 'bsas', 'orchid-vial').map((m) => [m.date, m.kind, m.change])).toEqual([
+      ['2026-11-02', 'sold', -5],
+      ['2026-11-02', 'written off', -1],
+      ['2026-11-02', 'counted', 0],
+      ['2026-11-01', 'received', 24],
+      ['2026-11-01', 'sold', -9],
+      ['2026-11-01', 'counted', 0],
+      ['2026-10-31', 'sold', -12],
+      ['2026-10-31', 'counted', 0],
+    ])
+  })
+
+  it('comes to the same as the Deducted column, day by day', () => {
+    for (const c of closings) {
+      const off = -selectSkuMovements(d, 'bsas', 'orchid-vial')
+        .filter((m) => m.date === c.period && m.change < 0)
+        .reduce((a, m) => a + m.change, 0)
+      expect(off, c.period).toBe(row(selectStoreDay(d, 'bsas', c.period), 'orchid-vial').deducted)
+    }
+  })
+
+  it('goes into how many it sells a day, its days left and what to ask for', () => {
+    const vial = selectStock(d, 'bsas').find((r) => r.skuId === 'orchid-vial')!
+    // 12, 9 and 5 over three days.
+    expect(vial.velocity).toBeCloseTo(26 / 3)
+    expect(vial.daysCover).toBeCloseTo(147 / (26 / 3))
+    // Three weeks of cover is 182; 35 short, in cases of 12.
+    expect(vial.suggested).toBe(36)
+  })
+
+  it('leaves a bottle at what was rung up, whatever its count', () => {
+    expect(selectSkuMovements(d, 'bsas', 'orchid-retail').filter((m) => m.kind === 'sold').map((m) => m.change)).toEqual([-2])
+    expect(selectStock(d, 'bsas').find((r) => r.skuId === 'orchid-retail')!.velocity).toBeCloseTo(2 / 3)
+  })
+
+  it('takes nothing from a count of every product at 0', () => {
+    const zeroed = day('2026-11-02', { 'orchid-vial': [153, 0], 'orchid-retail': [20, 0] })
+    const moves = selectSkuMovements({ ...d, closings: [closings[1], zeroed] }, 'bsas', 'orchid-vial')
+    expect(moves.filter((m) => m.date === '2026-11-02').map((m) => m.kind)).toEqual(['worked out'])
   })
 })

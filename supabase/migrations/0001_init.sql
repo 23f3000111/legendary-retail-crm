@@ -643,6 +643,54 @@ begin
   return 'That order cannot move from ' || coalesce(was, 'nothing') || ' to ' || coalesce(now_status, 'nothing') || '.';
 end $$;
 
+-- What a line of an order asks for; endless where a quantity is no quantity.
+create or replace function _asked(p_line jsonb) returns float8
+language sql immutable as $$
+  select case when jsonb_typeof(p_line->'qtyRequested') = 'number' and p_line->'qtyRequested' >= '0'::jsonb
+              then (p_line->>'qtyRequested')::float8 else 'infinity'::float8 end
+$$;
+
+-- Whether a store may send this order, given what head office has locked (24
+-- December): "When some SKU no stock, me Davy and Kelly can lock the SKU, to
+-- prevent promoters from placing orders for those sku". A locked line's
+-- product record carries `lock`. Mirrors `lockedOrderRefusal` in
+-- src/lib/po-machine.ts; keep the two in step.
+--
+-- Only what a store sends is held to it: a draft may keep a locked line until
+-- it is sent, and Kelly and Davy decide for themselves. A product already on
+-- the order when it was locked may stay or go down, never up, however far the
+-- order has gone. It is counted over all its lines, and a quantity that is not
+-- a number counts as more: the app sends neither, a request made by hand could.
+create or replace function _locked_order_refusal(p_role text, p_old docs, p_new jsonb) returns text
+language plpgsql stable as $$
+declare
+  had jsonb := '[]'::jsonb;
+  names text;
+  n int;
+begin
+  if p_role <> 'promoter' or p_new->>'status' is not distinct from 'draft'
+     or jsonb_typeof(p_new->'lines') is distinct from 'array' then
+    return null;
+  end if;
+  -- Sent for the first time, or again after a refusal, it is a new ask.
+  if p_old.id is not null and not p_old.deleted
+     and (p_new->>'status' is distinct from 'submitted' or p_old.doc->>'status' = 'submitted')
+     and jsonb_typeof(p_old.doc->'lines') = 'array' then
+    had := p_old.doc->'lines';
+  end if;
+  select string_agg(p.doc->>'code', ', ' order by asked.ord), count(*) into names, n
+    from (select line->>'skuId' as sku, sum(_asked(line)) as qty, min(ord) as ord
+            from jsonb_array_elements(p_new->'lines') with ordinality l(line, ord) group by 1) asked
+    join docs p on p.kind = 'product' and p.id = asked.sku and not p.deleted
+                and jsonb_typeof(p.doc->'lock') = 'object'
+    left join (select line->>'skuId' as sku, sum(_asked(line)) as qty
+                 from jsonb_array_elements(had) h(line) group by 1) before on before.sku = asked.sku
+   where asked.qty > coalesce(before.qty, -1);
+  if n = 0 then return null; end if;
+  return format('%s %s locked by head office: there is no stock to send. Take %s off the order.',
+                names, case when n = 1 then 'is' else 'are' end, case when n = 1 then 'it' else 'them' end);
+end $$;
+
 -- A line of the range as head office keyed it (20 October). Mirrors
 -- `catalogueRefusal` in src/lib/catalogue.ts; keep the two in step.
 --
@@ -852,7 +900,7 @@ begin
     end if;
     if refused is null and d->>'kind' = 'po' then
       select * into filed from docs where kind = 'po' and id = d->>'id';
-      refused := _po_refusal(s.role, filed, d->'doc');
+      refused := coalesce(_po_refusal(s.role, filed, d->'doc'), _locked_order_refusal(s.role, filed, d->'doc'));
     end if;
     if refused is null and d->>'kind' = 'warehouse_move' then
       select * into filed from docs where kind = 'warehouse_move' and id = d->>'id';

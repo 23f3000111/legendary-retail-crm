@@ -1,4 +1,5 @@
 import { Badge } from '../ui/Badge'
+import { LockedBadge } from '../ProductLock'
 import { priceOf, skuById } from '../../data/products'
 import { basisOf } from '../../data/locations'
 import { num, rm } from '../../lib/format'
@@ -20,7 +21,8 @@ export type OnHandAtOrder = { day: DateStr; counts: Map<string, number> } | null
  * is nothing to swipe; from `sm` up it is the table it always was.
  *
  * With `onHand`, an On hand column shows what the store had of each line when
- * it sent the order (Revision 10), for whoever approves it.
+ * it sent the order (Revision 10), for whoever approves it. Until it is
+ * approved, a line locked since is marked (24 December).
  */
 export function PoLines({ po, onHand }: { po: PurchaseOrder; onHand?: OnHandAtOrder }) {
   const showOnHand = onHand !== undefined
@@ -34,6 +36,8 @@ export function PoLines({ po, onHand }: { po: PurchaseOrder; onHand?: OnHandAtOr
   const trimmedAny = po.lines.some(
     (l) => l.qtyApproved !== null && l.qtyApproved < l.qtyRequested,
   )
+
+  const undecided = po.status === 'draft' || po.status === 'submitted' || po.status === 'rejected'
 
   const valueOf = (l: PoLine) => effectiveQty(l) * priceOf(skuById(l.skuId), basisOf(po.locationId))
 
@@ -51,6 +55,11 @@ export function PoLines({ po, onHand }: { po: PurchaseOrder; onHand?: OnHandAtOr
             >
               <p className="text-[13.5px] leading-tight text-ink">{sku?.label ?? l.skuId}</p>
               <p className="readout text-[10.5px] text-ink-3">{sku?.code}</p>
+              {undecided && sku?.lock && (
+                <p className="mt-1.5">
+                  <LockedBadge />
+                </p>
+              )}
 
               <dl className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1.5">
                 {showOnHand && (
@@ -140,7 +149,10 @@ export function PoLines({ po, onHand }: { po: PurchaseOrder; onHand?: OnHandAtOr
                 return (
                   <tr key={l.skuId} className="border-b border-line/60 last:border-0">
                     <td className="py-2.5">
-                      <p className="text-[13px] leading-tight text-ink">{sku?.label ?? l.skuId}</p>
+                      <p className="flex flex-wrap items-center gap-2 text-[13px] leading-tight text-ink">
+                        {sku?.label ?? l.skuId}
+                        {undecided && sku?.lock && <LockedBadge />}
+                      </p>
                       <p className="font-mono text-[10.5px] text-ink-3">{sku?.code}</p>
                     </td>
                     {showOnHand && (

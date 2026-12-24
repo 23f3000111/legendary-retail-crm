@@ -483,6 +483,60 @@ try {
   const kellyApproves = await put(kelly, order('PO-VERIFY-SENT', 'approved'))
   check('Kelly approves it', kellyApproves.r.ok === true, kellyApproves.r.error)
 
+  // A product head office has locked, as there is no stock of it (24
+  // December): no store sends an order with it on, whatever version its phone
+  // is running. A made-up product, so no real one's lock is touched.
+  const lockedId = 'verify-orchid-retail-75ml'
+  const asking = (id, status, lines) => [
+    {
+      kind: 'po',
+      id,
+      location_id: 'melaka',
+      doc: {
+        id,
+        locationId: 'melaka',
+        status,
+        lines: lines.map(([skuId, qtyRequested]) => ({ skuId, qtyRequested, qtyApproved: null, qtyShipped: null })),
+        events: [],
+      },
+    },
+  ]
+  const beforeLock = await put(solo, asking('PO-VERIFY-WAITING', 'submitted', [[lockedId, 24]]))
+  check('a store can order a product that is not locked', beforeLock.r.ok === true, beforeLock.r.error)
+  const lockedByStore = await put(solo, productDoc({ lock: { by: 'Somebody Else', at: '2026-12-24T03:00:00.000Z' } }))
+  check('a promoter cannot lock a product', lockedByStore.r.ok === false, lockedByStore.r.error)
+  const lockedByKelly = await put(kelly, productDoc({ lock: { by: kellyName, at: '2026-12-24T03:00:00.000Z' } }))
+  check('Kelly can', lockedByKelly.r.ok === true, lockedByKelly.r.error)
+  const askedLocked = await put(solo, asking('PO-VERIFY-LOCKED', 'submitted', [['no-such-product', 6], [lockedId, 24]]))
+  check(
+    'and a store cannot order it then, and is told which it is',
+    askedLocked.r.ok === false && /^LGD-ORC-R75 is locked by head office/.test(askedLocked.r.error ?? ''),
+    askedLocked.r.error ?? 'it went through',
+  )
+  const draftLocked = await put(solo, asking('PO-VERIFY-LOCKED', 'draft', [[lockedId, 24]]))
+  check('a draft may keep it', draftLocked.r.ok === true, draftLocked.r.error)
+  const sendLocked = await put(solo, asking('PO-VERIFY-LOCKED', 'submitted', [[lockedId, 24]]))
+  check('but is not sent with it on', sendLocked.r.ok === false, sendLocked.r.error)
+  const lowered = await put(solo, asking('PO-VERIFY-WAITING', 'submitted', [[lockedId, 12]]))
+  check('an order already waiting may ask for less of it', lowered.r.ok === true, lowered.r.error)
+  const raised = await put(solo, asking('PO-VERIFY-WAITING', 'submitted', [[lockedId, 13]]))
+  check('but not for more', raised.r.ok === false, raised.r.error)
+  const namedTwice = await put(solo, asking('PO-VERIFY-WAITING', 'submitted', [[lockedId, 12], [lockedId, 12]]))
+  check('nor for more by naming it twice', namedTwice.r.ok === false, namedTwice.r.error ?? 'it went through')
+  const asText = await put(solo, asking('PO-VERIFY-WAITING', 'submitted', [[lockedId, '9999']]))
+  check('nor by a quantity that is not a number', asText.r.ok === false, asText.r.error ?? 'it went through')
+  const kellyRaises = await put(kelly, asking('PO-VERIFY-WAITING', 'submitted', [[lockedId, 36]]))
+  check('Kelly may, as she decides', kellyRaises.r.ok === true, kellyRaises.r.error)
+  await put(kelly, asking('PO-VERIFY-WAITING', 'approved', [[lockedId, 36]]))
+  const afterApproval = await put(solo, asking('PO-VERIFY-WAITING', 'approved', [[lockedId, 48]]))
+  check('a store cannot raise it once Kelly has approved', afterApproval.r.ok === false, afterApproval.r.error ?? 'it went through')
+  await one("update docs set doc = doc || '{\"status\":\"in_transit\"}' where kind = 'po' and id = 'PO-VERIFY-WAITING' returning id")
+  const receives = await put(solo, asking('PO-VERIFY-WAITING', 'received', [[lockedId, 36]]))
+  check('and receives what was on its way, locked or not', receives.r.ok === true, receives.r.error)
+  await put(kelly, productDoc())
+  const unlocked = await put(solo, asking('PO-VERIFY-LOCKED', 'submitted', [[lockedId, 24]]))
+  check('and once unlocked, a store can order it again', unlocked.r.ok === true, unlocked.r.error)
+
   // Passwords.
   const weak = await one("select set_password($1, 'kim', 'legendary123') r", [imran])
   check('a weak password is refused', weak.r.ok === false, weak.r.error)

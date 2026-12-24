@@ -34,10 +34,11 @@ import { auditId, type AuditEntry } from '../lib/audit'
 import { closingWriteRefusal } from '../lib/editing'
 import { partnerSalesRefusal } from '../lib/partner-sales'
 import { catalogueRefusal, productOrderRefusal } from '../lib/catalogue'
-import { poWriteRefusal } from '../lib/po-machine'
+import { lockedOrderRefusal, poWriteRefusal } from '../lib/po-machine'
 import { WAREHOUSE_KEEPERS, warehouseMoveRefusal } from '../lib/warehouse'
 import { newId } from '../lib/ids'
 import type { CrmData, DateStr, PurchaseOrder } from '../data/types'
+import type { CatalogueEntry } from '../data/products'
 import {
   docKey,
   publicPerson,
@@ -468,11 +469,12 @@ export class LocalBackend implements Backend {
                   ? warehouseMoveRefusal(d, this.docs.get(docKey(d.kind, d.id)))
                   : d.kind === 'po'
                   ? (() => {
-                      const was = this.docs.get(docKey(d.kind, d.id))
-                      return poWriteRefusal(
-                        s.person.role,
-                        was && !was.deleted ? (was.doc as PurchaseOrder) : undefined,
-                        d.doc as PurchaseOrder,
+                      const filed = this.docs.get(docKey(d.kind, d.id))
+                      const was = filed && !filed.deleted ? (filed.doc as PurchaseOrder) : undefined
+                      const next = d.doc as PurchaseOrder
+                      return (
+                        poWriteRefusal(s.person.role, was, next) ??
+                        lockedOrderRefusal(s.person.role, was, next, (id) => this.lockedCode(id))
                       )
                     })()
                   : null)
@@ -519,6 +521,13 @@ export class LocalBackend implements Backend {
     }
     this.save()
     return { ok: true }
+  }
+
+  /** The shelf code of a line head office has locked; nothing for any other. */
+  private lockedCode(skuId: string): string | undefined {
+    const d = this.docs.get(docKey('product', skuId))
+    const entry = d && !d.deleted ? (d.doc as CatalogueEntry) : undefined
+    return entry?.lock ? entry.code : undefined
   }
 
   private refuse(s: Session, kind: DocKind, locationId?: string): string | null {

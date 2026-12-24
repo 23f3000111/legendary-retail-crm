@@ -18,7 +18,7 @@
 import { create } from 'zustand'
 import { backend, localBackend } from '../api'
 import { docKey, type Doc, type DocKind, type PutDoc, type Result, type Snapshot } from '../api/backend'
-import { canClearAccounts, canTransition } from '../lib/po-machine'
+import { canClearAccounts, canTransition, lockedOrderRefusal } from '../lib/po-machine'
 import { can, seedPeople, ROLE_LABEL, type Person, type Role } from '../data/people'
 import { formatDate, monthKey, monthLabel, todayInMalaysia } from '../lib/dates'
 import {
@@ -225,7 +225,7 @@ export interface DataState extends CrmData {
   }) => Result
 
   /** Sends an order to Kelly — or, with status `draft`, keeps it at the store to send later. */
-  createPurchaseOrder: (po: PurchaseOrder) => void
+  createPurchaseOrder: (po: PurchaseOrder) => Result
   /** Throws away a draft the store has not sent. A sent order is never deleted. */
   deleteDraftOrder: (poId: string) => Result
   transitionPo: (args: {
@@ -324,6 +324,14 @@ export interface DataState extends CrmData {
   removeProduct: (skuId: string) => Result
   /** Puts a product that was taken off back on the range. */
   restoreProduct: (skuId: string) => Result
+  /**
+   * Stops every store ordering a product head office has no stock of (24
+   * December). What the stores have, they go on selling. Davy, Kelly and
+   * Chloe only.
+   */
+  lockProduct: (skuId: string) => Result
+  /** Lets the stores order it again. */
+  unlockProduct: (skuId: string) => Result
   /**
    * Lists the range in a new order, for everyone (16 November): every line
    * on the range, in the order Davy, Kelly or Chloe put them. Davy, Kelly and
@@ -509,6 +517,36 @@ export const useData = create<DataState>()((set, get) => {
 
   /** Whoever holds the session, as a person. */
   const me = (): Person | undefined => get().users.find((u) => u.id === getSession()?.personId)
+
+  /** The name of a line head office has locked; nothing for any other. */
+  const lockedLabel = (skuId: string) => (skuById(skuId)?.lock ? skuLabel(skuId) : undefined)
+
+  /** Locks a line against the stores' orders, or unlocks it. */
+  const setLock = (skuId: string, locked: boolean): Result => {
+    const who = me()
+    if (!who) return { ok: false, error: 'Sign in again.' }
+    if (!can(who.role).canEdit || !can(who.role).manageCatalogue) {
+      return { ok: false, error: 'Only Davy, Kelly or Chloe can lock a product.' }
+    }
+    const sku = skuById(skuId)
+    if (!sku) return { ok: false, error: 'That product is no longer on the list.' }
+    if (sku.removed) return { ok: false, error: `${sku.label} is off the range, so no store can order it.` }
+    if (Boolean(sku.lock) === locked) {
+      return { ok: false, error: `${sku.label} is ${locked ? 'already' : 'not'} locked.` }
+    }
+    const { lock: _was, ...entry } = entryOf(sku)
+    void _was
+    const doc: CatalogueEntry = locked ? { ...entry, lock: { by: who.name, at: new Date().toISOString() } } : entry
+    write([{ kind: 'product', id: skuId, doc }])
+    get().record({
+      kind: 'product',
+      action: locked ? 'product.locked' : 'product.unlocked',
+      summary: `${locked ? 'Locked' : 'Unlocked'} ${sku.label}`,
+      entityId: skuId,
+      detail: locked ? 'No store can order it until it is unlocked' : 'Stores can order it again',
+    })
+    return { ok: true }
+  }
 
   const putClosing = (c: Closing) => patchDoc('closing', c.id, c, { locationId: c.locationId, day: c.period })
 
@@ -915,6 +953,8 @@ export const useData = create<DataState>()((set, get) => {
 
     // ── Orders ───────────────────────────────────────────────────────
     createPurchaseOrder: (po) => {
+      const refused = lockedOrderRefusal(me()?.role ?? 'promoter', undefined, po, lockedLabel)
+      if (refused) return { ok: false, error: refused }
       patchDoc('po', po.id, po, { locationId: po.locationId })
       const units = po.lines.reduce((a, l) => a + l.qtyRequested, 0)
       const what = `${po.id} for ${locationName(po.locationId)} — ${po.lines.length} items, ${units} units`
@@ -926,6 +966,7 @@ export const useData = create<DataState>()((set, get) => {
         locationId: po.locationId,
         detail: po.priority === 'urgent' ? 'Marked urgent' : undefined,
       })
+      return { ok: true }
     },
 
     deleteDraftOrder: (poId) => {
@@ -973,6 +1014,8 @@ export const useData = create<DataState>()((set, get) => {
       const events = [...po.events, { status: to, actor, role, at, note }]
       // A draft counts as raised when it is sent, not when it was first saved.
       const next: PurchaseOrder = { ...po, status: to, lines, events, ...(po.status === 'draft' ? { createdAt: at } : {}) }
+      const refused = lockedOrderRefusal(role, po, next, lockedLabel)
+      if (refused) return { ok: false, error: refused }
       patchDoc('po', poId, next, { locationId: po.locationId })
 
       const trimmed =
@@ -1045,6 +1088,8 @@ export const useData = create<DataState>()((set, get) => {
             }
           : {}),
       }
+      const refused = lockedOrderRefusal(who.role, po, next, lockedLabel)
+      if (refused) return { ok: false, error: refused }
       patchDoc('po', poId, next, { locationId: po.locationId })
       get().record({
         kind: 'order',
@@ -1360,6 +1405,9 @@ export const useData = create<DataState>()((set, get) => {
     },
 
     // ── The range (client, 20 October) ───────────────────────────────
+    lockProduct: (skuId) => setLock(skuId, true),
+    unlockProduct: (skuId) => setLock(skuId, false),
+
     saveProduct: (input) => {
       const who = me()
       if (!who) return { ok: false, error: 'Sign in again.' }

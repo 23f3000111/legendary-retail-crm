@@ -3,6 +3,8 @@ import { motion } from 'framer-motion'
 import { seriesColor, OTHER, INK } from './palette'
 import { num, rm } from '../../lib/format'
 import { Flag } from '../ui/Flag'
+import { Icon } from '../ui/icons'
+import { Modal } from '../ui/Modal'
 import { Dash, WindowFigure, WindowsTable } from '../WindowsTable'
 import type { OriginSales, OriginSalesRow, OriginSlice, SalesWindow } from '../../store/selectors'
 
@@ -17,6 +19,9 @@ import type { OriginSales, OriginSalesRow, OriginSlice, SalesWindow } from '../.
  * Per the mark spec: 2px of surface between segments so adjacent fills never
  * touch, rounded outer ends, and direct labels only where a segment is wide
  * enough to hold one — the rest are named in the legend.
+ *
+ * "Other" opens the countries inside it (24 December: "let them click on
+ * 'others' button and show what are the countries").
  */
 export function OriginRibbon({
   slices,
@@ -28,6 +33,7 @@ export function OriginRibbon({
   showLabels?: boolean
 }) {
   const [hovered, setHovered] = useState<string | null>(null)
+  const [opened, setOpened] = useState<OriginSlice | null>(null)
   // By customer, not by bottle (client, 1 November).
   const total = slices.reduce((a, s) => a + s.customers, 0)
 
@@ -60,7 +66,8 @@ export function OriginRibbon({
           return (
             <motion.div
               key={s.countryCode}
-              className="relative flex min-w-0 cursor-default items-center justify-center first:rounded-l-xl last:rounded-r-xl"
+              className={`relative flex min-w-0 items-center justify-center first:rounded-l-xl last:rounded-r-xl ${s.others ? 'cursor-pointer' : 'cursor-default'}`}
+              onClick={s.others ? () => setOpened(s) : undefined}
               initial={{ flexGrow: 0 }}
               animate={{ flexGrow: s.customers, opacity: dim ? 0.35 : 1 }}
               transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
@@ -80,119 +87,167 @@ export function OriginRibbon({
         })}
       </div>
 
-      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
-        {slices.map((s, i) => (
-          <li
-            key={s.countryCode}
-            className="flex items-center gap-1.5"
-            onMouseEnter={() => setHovered(s.countryCode)}
-            onMouseLeave={() => setHovered(null)}
-          >
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
-              style={{ background: s.countryCode === 'OTHER' ? OTHER : seriesColor(i) }}
-              aria-hidden="true"
-            />
-            <span className="flex items-center gap-1.5 text-[11.5px] text-ink-2">
-              <Flag code={s.countryCode} size={14} fallback={s.flag} />
-              {s.name}
-            </span>
-            <span className="readout text-[11px] text-ink-3" title={`${num(s.customers)} customers`}>
-              {num(s.customers)}
-            </span>
-          </li>
-        ))}
+      <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        {slices.map((s, i) => {
+          const entry = (
+            <>
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                style={{ background: s.countryCode === 'OTHER' ? OTHER : seriesColor(i) }}
+                aria-hidden="true"
+              />
+              <span className="flex items-center gap-1.5 text-[11.5px] text-ink-2">
+                <Flag code={s.countryCode} size={14} fallback={s.flag} />
+                {s.name}
+              </span>
+              <span className="readout text-[11px] text-ink-3" title={`${num(s.customers)} customers`}>
+                {num(s.customers)}
+              </span>
+            </>
+          )
+          return (
+            <li
+              key={s.countryCode}
+              className="flex items-center gap-1.5"
+              onMouseEnter={() => setHovered(s.countryCode)}
+              onMouseLeave={() => setHovered(null)}
+            >
+              {s.others ? (
+                <button
+                  onClick={() => setOpened(s)}
+                  title="Show the countries in Other"
+                  className="flex min-h-[32px] items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 transition-colors hover:border-primary/45 hover:bg-primary/5"
+                >
+                  {entry}
+                  <Icon name="chevronRight" className="h-3 w-3 text-ink-3" />
+                </button>
+              ) : (
+                entry
+              )}
+            </li>
+          )
+        })}
       </ul>
+      <OtherCountries slice={opened} onClose={() => setOpened(null)} />
     </div>
+  )
+}
+
+/** The countries inside "Other", most customers first. */
+function OtherCountries({ slice, onClose }: { slice: OriginSlice | null; onClose: () => void }) {
+  const inside = slice?.others ?? []
+  return (
+    <Modal
+      open={slice !== null}
+      onClose={onClose}
+      title="Other countries"
+      subtitle={
+        slice
+          ? `${num(inside.length)} ${inside.length === 1 ? 'country' : 'countries'} · ${num(slice.customers)} ${slice.customers === 1 ? 'customer' : 'customers'}`
+          : undefined
+      }
+    >
+      <OriginTable slices={inside} swatches={false} />
+    </Modal>
   )
 }
 
 /**
  * The same figures as a table: customers first, then what they bought and
  * what it came to (client, 1 November), with a total at the foot of every
- * column. With `onSelect`, a country opens its own breakdown.
+ * column. With `onSelect`, a country opens its own breakdown; "Other" always
+ * opens the countries inside it. `swatches` match the ribbon's colours, so a
+ * list of countries that is not on the ribbon goes without.
  */
 export function OriginTable({
   slices,
   onSelect,
+  swatches = true,
 }: {
   slices: OriginSlice[]
   onSelect?: (countryCode: string) => void
+  swatches?: boolean
 }) {
-  const total = (k: 'customers' | 'units' | 'revenue') => slices.reduce((a, s) => a + s[k], 0)
+  const [opened, setOpened] = useState<OriginSlice | null>(null)
+  const total = (k: 'customers' | 'units' | 'revenue' | 'share') => slices.reduce((a, s) => a + s[k], 0)
   return (
-    <table className="w-full border-collapse">
-      <thead>
-        <tr className="border-b border-line">
-          {['Origin', 'Customers', 'Units', 'Sales', 'Share'].map((h, i) => (
-            <th
-              key={h}
-              scope="col"
-              className={`pb-2 text-[10px] font-semibold uppercase tracking-wide2 text-ink-3 ${
-                i === 0 ? 'text-left' : 'text-right'
-              }`}
-            >
-              {h}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {slices.map((s, i) => {
-          const name = (
-            <span className="flex items-center gap-2">
-              <span
-                className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px]"
-                style={{ background: s.countryCode === 'OTHER' ? OTHER : seriesColor(i) }}
-              />
-              <Flag code={s.countryCode} size={16} fallback={s.flag} />
-              {s.name}
-            </span>
-          )
-          // The whole row takes the tap, which is kinder on a phone; the name
-          // stays a button for the keyboard.
-          const opens = Boolean(onSelect) && s.countryCode !== 'OTHER'
-          return (
-            <tr
-              key={s.countryCode}
-              onClick={opens ? () => onSelect?.(s.countryCode) : undefined}
-              className={`border-b border-line/70 last:border-0 ${opens ? 'cursor-pointer transition-colors hover:bg-primary/5' : ''}`}
-            >
-              <td className="py-1.5 text-[12.5px] text-ink">
-                {onSelect && opens ? (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onSelect(s.countryCode)
-                    }}
-                    className="group flex items-center gap-1 text-left hover:text-primary"
-                    title={`Open ${s.name}: its stores and products`}
-                  >
-                    {name}
-                    <span className="text-ink-3 transition-transform group-hover:translate-x-0.5 group-hover:text-primary">
-                      ›
-                    </span>
-                  </button>
-                ) : (
-                  name
+    <>
+      <table className="w-full border-collapse">
+        <thead>
+          <tr className="border-b border-line">
+            {['Origin', 'Customers', 'Units', 'Sales', 'Share'].map((h, i) => (
+              <th
+                key={h}
+                scope="col"
+                className={`pb-2 text-[10px] font-semibold uppercase tracking-wide2 text-ink-3 ${
+                  i === 0 ? 'text-left' : 'text-right'
+                }`}
+              >
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {slices.map((s, i) => {
+            const name = (
+              <span className="flex items-center gap-2">
+                {swatches && (
+                  <span
+                    className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                    style={{ background: s.countryCode === 'OTHER' ? OTHER : seriesColor(i) }}
+                  />
                 )}
-              </td>
-              <td className="readout py-1.5 text-right text-[12.5px] font-semibold text-ink">{num(s.customers)}</td>
-              <td className="readout py-1.5 text-right text-[12.5px] text-ink-2">{num(s.units)}</td>
-              <td className="readout py-1.5 text-right text-[12.5px] text-ink">{rm(s.revenue)}</td>
-              <td className="readout py-1.5 text-right text-[12.5px] text-ink-2">{s.share.toFixed(1)}%</td>
-            </tr>
-          )
-        })}
-        <tr className="border-t border-line">
-          <td className="py-1.5 text-[12.5px] font-semibold text-ink-2">Total</td>
-          <td className="readout py-1.5 text-right text-[12.5px] font-semibold text-ink">{num(total('customers'))}</td>
-          <td className="readout py-1.5 text-right text-[12.5px] text-ink">{num(total('units'))}</td>
-          <td className="readout py-1.5 text-right text-[12.5px] font-semibold text-ink">{rm(total('revenue'))}</td>
-          <td className="readout py-1.5 text-right text-[12.5px] text-ink-2">100.0%</td>
-        </tr>
-      </tbody>
-    </table>
+                <Flag code={s.countryCode} size={16} fallback={s.flag} />
+                {s.name}
+              </span>
+            )
+            // The whole row takes the tap, which is kinder on a phone; the name
+            // stays a button for the keyboard.
+            const open = s.others ? () => setOpened(s) : onSelect && s.countryCode !== 'OTHER' ? () => onSelect(s.countryCode) : undefined
+            return (
+              <tr
+                key={s.countryCode}
+                onClick={open}
+                className={`border-b border-line/70 last:border-0 ${open ? 'cursor-pointer transition-colors hover:bg-primary/5' : ''}`}
+              >
+                <td className="py-1.5 text-[12.5px] text-ink">
+                  {open ? (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        open()
+                      }}
+                      className="group flex items-center gap-1 text-left hover:text-primary"
+                      title={s.others ? 'Show the countries in Other' : `Open ${s.name}: its stores and products`}
+                    >
+                      {name}
+                      <span className="text-ink-3 transition-transform group-hover:translate-x-0.5 group-hover:text-primary">
+                        ›
+                      </span>
+                    </button>
+                  ) : (
+                    name
+                  )}
+                </td>
+                <td className="readout py-1.5 text-right text-[12.5px] font-semibold text-ink">{num(s.customers)}</td>
+                <td className="readout py-1.5 text-right text-[12.5px] text-ink-2">{num(s.units)}</td>
+                <td className="readout py-1.5 text-right text-[12.5px] text-ink">{rm(s.revenue)}</td>
+                <td className="readout py-1.5 text-right text-[12.5px] text-ink-2">{s.share.toFixed(1)}%</td>
+              </tr>
+            )
+          })}
+          <tr className="border-t border-line">
+            <td className="py-1.5 text-[12.5px] font-semibold text-ink-2">Total</td>
+            <td className="readout py-1.5 text-right text-[12.5px] font-semibold text-ink">{num(total('customers'))}</td>
+            <td className="readout py-1.5 text-right text-[12.5px] text-ink">{num(total('units'))}</td>
+            <td className="readout py-1.5 text-right text-[12.5px] font-semibold text-ink">{rm(total('revenue'))}</td>
+            <td className="readout py-1.5 text-right text-[12.5px] text-ink-2">{total('share').toFixed(1)}%</td>
+          </tr>
+        </tbody>
+      </table>
+      <OtherCountries slice={opened} onClose={() => setOpened(null)} />
+    </>
   )
 }
 

@@ -15,13 +15,15 @@ export const toDateStr = (d: Date): DateStr => {
  * taken in that zone whatever the device is set to — a phone left on a foreign
  * time zone after a holiday must not file yesterday's closing as today's.
  */
-export const todayInMalaysia = (now: Date = new Date()): DateStr =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kuala_Lumpur',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now)
+export const todayInMalaysia = (now: Date = new Date()): DateStr => MALAYSIAN_DAY.format(now)
+
+/** Made once: making one costs far more than using it, and the stock figures ask thousands of times a refresh. */
+const MALAYSIAN_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kuala_Lumpur',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
 
 export const parseDate = (s: DateStr): Date => {
   const [y, m, d] = s.split('-').map(Number)
